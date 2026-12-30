@@ -32,6 +32,7 @@ export class IncidentError extends Error {
  *   clock: () => number,
  *   onRosterChange?: (incidentId: string, participants: any[]) => void,
  *   onIncidentClosed?: (incidentId: string) => void,
+ *   onParticipantJoinedInTx?: (tx: any, ctx: { incidentId: string, participant: any, now: Date }) => Promise<void>,
  * }} deps
  */
 export function createIncidentService({
@@ -41,6 +42,7 @@ export function createIncidentService({
   clock,
   onRosterChange,
   onIncidentClosed,
+  onParticipantJoinedInTx,
 }) {
   return {
     /**
@@ -207,6 +209,8 @@ export function createIncidentService({
           occurredAt: now,
           requestId,
         });
+
+        await onParticipantJoinedInTx?.(tx, { incidentId: incident.id, participant, now });
 
         return { incident, participant, sessionToken, alreadyJoined: false };
       });

@@ -37,14 +37,22 @@ export function createCommunicationRepository(db) {
       return row;
     },
 
+    async listMessagesByIncident(txOrDb, incidentId) {
+      return txOrDb
+        .select({ id: messages.id })
+        .from(messages)
+        .where(eq(messages.incidentId, incidentId))
+        .orderBy(asc(messages.createdAt), asc(messages.id));
+    },
+
     async insertRecipients(tx, rows) {
-      if (rows.length === 0) return;
-      await tx.insert(messageRecipients).values(rows).onConflictDoNothing();
+      if (rows.length === 0) return [];
+      return tx.insert(messageRecipients).values(rows).onConflictDoNothing().returning();
     },
 
     async insertReceipts(tx, rows) {
-      if (rows.length === 0) return;
-      await tx.insert(messageReceipts).values(rows).onConflictDoNothing();
+      if (rows.length === 0) return [];
+      return tx.insert(messageReceipts).values(rows).onConflictDoNothing().returning();
     },
 
     async findReceipt(txOrDb, incidentId, messageId, participantId) {

@@ -34,6 +34,11 @@ export function register(deps) {
     clock: deps.clock ?? (() => Date.now()),
     onRosterChange: (incidentId, participants) => incidentSocket.emitRoster(incidentId, participants),
     onIncidentClosed: (incidentId) => incidentSocket.disconnectIncident(incidentId),
+    onParticipantJoinedInTx: async (tx, ctx) => {
+      if (deps.incidentRuntime?.onParticipantJoinedInTx) {
+        await deps.incidentRuntime.onParticipantJoinedInTx(tx, ctx);
+      }
+    },
   });
 
   if (deps.incidentRuntime) {

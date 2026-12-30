@@ -179,4 +179,82 @@ describe('M2/M4/M6 workflow (real PostgreSQL + Socket.IO)', () => {
     ownerSocket.disconnect();
     guestSocket.disconnect();
   });
+
+  it('enrolls a late joiner into existing active instructions atomically without duplicates on retry', async () => {
+    const inc = await request(appCtx.app)
+      .post('/api/incidents')
+      .set('x-operator-key', OPERATOR_KEY)
+      .send({ name: 'Late Join Incident', ownerName: 'Owner' });
+    expect(inc.status).toBe(201);
+    const { incident, ownerSessionToken, inviteToken } = inc.body;
+
+    // Owner sends instruction BEFORE late guest joins
+    const sendRes = await request(appCtx.app)
+      .post(`/api/incidents/${incident.id}/instructions`)
+      .set('authorization', `Bearer ${ownerSessionToken}`)
+      .send({ body: 'Hold at staging point' });
+    expect(sendRes.status).toBe(201);
+    const messageId = sendRes.body.instruction.id;
+
+    // Late guest joins (plus duplicate retry with same requestId)
+    const reqId = randomUUID();
+    const join1 = await request(appCtx.app)
+      .post(`/api/invitations/${inviteToken}/join`)
+      .send({ displayName: 'Late Guest', requestId: reqId });
+    const join2 = await request(appCtx.app)
+      .post(`/api/invitations/${inviteToken}/join`)
+      .send({ displayName: 'Late Guest', requestId: reqId });
+    expect(join1.status).toBe(201);
+    expect(join2.status).toBe(200);
+    const lateGuestId = join1.body.participant.id;
+    const lateGuestToken = join1.body.sessionToken;
+
+    // Recovery shows the instruction as pending (never backdated)
+    const rec = await request(appCtx.app)
+      .get(`/api/incidents/${incident.id}/recovery`)
+      .set('authorization', `Bearer ${lateGuestToken}`);
+    expect(rec.status).toBe(200);
+    expect(rec.body.instructions).toHaveLength(1);
+    expect(rec.body.instructions[0].id).toBe(messageId);
+    expect(rec.body.instructions[0].receipts[0]).toMatchObject({
+      participantId: lateGuestId,
+      deliveredAt: null,
+      acknowledgedAt: null,
+      status: 'pending',
+    });
+
+    // Only one recipient row, one receipt row, and one late-enrollment event exist
+    const recipients = await dbHandle.db
+      .select()
+      .from(schema.messageRecipients)
+      .where(
+        and(
+          eq(schema.messageRecipients.incidentId, incident.id),
+          eq(schema.messageRecipients.participantId, lateGuestId),
+        ),
+      );
+    expect(recipients).toHaveLength(1);
+
+    const lateEvents = await dbHandle.db
+      .select()
+      .from(schema.incidentEvents)
+      .where(
+        and(
+          eq(schema.incidentEvents.incidentId, incident.id),
+          eq(schema.incidentEvents.eventType, 'communication.instruction_assigned_late'),
+        ),
+      );
+    expect(lateEvents).toHaveLength(1);
+
+    // Closed incident still rejects new joins
+    const closeRes = await request(appCtx.app)
+      .post(`/api/incidents/${incident.id}/close`)
+      .set('authorization', `Bearer ${ownerSessionToken}`);
+    expect(closeRes.status).toBe(200);
+
+    const closedJoin = await request(appCtx.app)
+      .post(`/api/invitations/${inviteToken}/join`)
+      .send({ displayName: 'After Close', requestId: randomUUID() });
+    expect(closedJoin.status).toBe(410);
+  });
 });

@@ -41,3 +41,9 @@
 - Decision: built `SharedIncidentMap.jsx` reusing Cesium with `EllipsoidTerrainProvider` (flat terrain), rendering drones (from `/incidents` relay + freshness), point reports, and participant locations with tap-to-inspect popup (`label`, `lat/lng`, `age`) and read-only `window.__mapState()` built from live Cesium entities.
 - Decision: added monotonic merge guards (`mergeLocationIfNewer`, `mergeDronePositionIfNewer`) so older data never replaces newer. Denied GPS shows `"location unknown"`.
 - Verified: `npm test` 40/40, `npm run test:db -w backend` 6/6, `npm run build -w frontend`, Docker rebuild, and Playwright suite **4/4 passed** (L1, L1 regression, L2, L3 with live Cesium map on both `/operator` and `/join`).
+
+## L5 Bug — Late joiner missed active pinned instructions
+- Symptom: Late joiner saw `communication.instruction_sent` in timeline, but no pinned instruction or `Acknowledge` button.
+- Cause: `communication` resolved `message_recipients` and `message_receipts` only at send time; participants joining later had no recipient/receipt row.
+- Fix: Added `onParticipantJoinedInTx` hook in `incidents/service.js` implemented by `communication/service.js#enrollLateJoinerInTx`, enrolling new guests into existing incident instructions inside the join transaction (`deliveredAt: null`, `acknowledgedAt: null`, `onConflictDoNothing()`, emits `communication.instruction_assigned_late`). Retries skip enrollment; closed incidents remain blocked (`410`).
+- Verified: `npm run test:db -w backend` (added late-joiner DB test + retry dedup check).

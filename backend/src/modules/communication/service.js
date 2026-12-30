@@ -184,6 +184,51 @@ export function createCommunicationService({
     },
 
     /**
+     * Enrolls a newly joined guest into all existing active instructions inside the join transaction.
+     * Receipts start as pending (never backdated) and duplicates are ignored via ON CONFLICT DO NOTHING.
+     * @param {any} tx Active Drizzle transaction handle.
+     * @param {{ incidentId: string, participant: any, now: Date }} ctx
+     */
+    async enrollLateJoinerInTx(tx, { incidentId, participant, now }) {
+      const existingMessages = await repo.listMessagesByIncident(tx, incidentId);
+      if (existingMessages.length === 0) return;
+
+      const insertedRecipients = await repo.insertRecipients(
+        tx,
+        existingMessages.map((m) => ({
+          messageId: m.id,
+          incidentId,
+          participantId: participant.id,
+        })),
+      );
+      if (insertedRecipients.length === 0) return;
+
+      await repo.insertReceipts(
+        tx,
+        insertedRecipients.map((r) => ({
+          messageId: r.messageId,
+          incidentId,
+          participantId: participant.id,
+          deliveredAt: null,
+          acknowledgedAt: null,
+        })),
+      );
+
+      for (const r of insertedRecipients) {
+        await eventWriter.append(tx, {
+          incidentId,
+          actorId: participant.id,
+          actorSource: 'system',
+          eventType: 'communication.instruction_assigned_late',
+          objectType: 'message',
+          objectId: r.messageId,
+          payload: { participantId: participant.id },
+          occurredAt: now,
+        });
+      }
+    },
+
+    /**
      * Lists instructions visible to the given participant (owner sees all receipts; guest sees own).
      * @param {string} incidentId
      * @param {any} participant

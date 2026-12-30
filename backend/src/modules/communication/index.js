@@ -27,6 +27,9 @@ export function register(deps) {
     }
   });
 
+  deps.incidentRuntime.onParticipantJoinedInTx = (tx, ctx) =>
+    service.enrollLateJoinerInTx(tx, ctx);
+
   deps.incidentRuntime.listInstructionsForParticipant = (incidentId, participant) =>
     service.listInstructionsForParticipant(incidentId, participant);
 
