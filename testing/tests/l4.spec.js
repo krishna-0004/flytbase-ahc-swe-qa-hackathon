@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { clearFaults, createIncidentViaUi } from './helpers.js';
+import { assertFingerReachable, clearFaults, createIncidentViaUi } from './helpers.js';
 
 test.afterEach(async () => {
   await clearFaults().catch(() => undefined);
@@ -22,7 +22,10 @@ test('L4: point report reaches other members exactly once (live and after reload
     await g1Page.getByPlaceholder('Report label (e.g. Gate blocked)').fill(label);
     await g1Page.getByPlaceholder('Latitude').fill('18.5620');
     await g1Page.getByPlaceholder('Longitude').fill('73.6950');
-    await g1Page.getByRole('button', { name: 'Add report' }).click();
+    const addReportBtn = g1Page.getByRole('button', { name: 'Add report' });
+    await addReportBtn.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await assertFingerReachable(addReportBtn);
+    await addReportBtn.click();
 
     await expect(g1Page.locator('li', { hasText: label })).toHaveCount(1, { timeout: 10_000 });
     await expect(ownerPage.locator('li', { hasText: label })).toHaveCount(1, { timeout: 10_000 });

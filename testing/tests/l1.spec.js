@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { clearFaults, createIncidentViaUi } from './helpers.js';
+import { assertFingerReachable, clearFaults, createIncidentViaUi } from './helpers.js';
 
 test.afterEach(async () => {
   await clearFaults().catch(() => undefined);
@@ -27,9 +27,10 @@ test('L1: double-click Join creates one participant and phone viewport can Ackno
     await ownerPage.getByPlaceholder('e.g. Clear north gate immediately').fill('Move to staging area');
     await ownerPage.getByRole('button', { name: 'Send to everyone' }).click();
 
-    // Phone viewport must see and tap Acknowledge with no horizontal overflow
+    // Phone viewport must see and tap Acknowledge with no horizontal overflow and finger reachability
     const ackBtn = guestPage.getByRole('button', { name: 'Acknowledge' });
     await expect(ackBtn).toBeVisible({ timeout: 10_000 });
+    await assertFingerReachable(ackBtn);
     const hasOverflow = await guestPage.evaluate(
       () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
     );

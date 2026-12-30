@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { clearFaults, createIncidentViaUi } from './helpers.js';
+import { assertFingerReachable, clearFaults, createIncidentViaUi } from './helpers.js';
 
 test.afterEach(async () => {
   await clearFaults().catch(() => undefined);
@@ -34,10 +34,14 @@ test('L5: late joiner sees existing reports, instructions, and event timeline', 
     await latePage.getByRole('button', { name: 'Join incident' }).click();
     await expect(latePage.getByText('Joined as')).toBeVisible({ timeout: 10_000 });
 
-    // Must see existing report and timeline entries
+    // Must see existing report, timeline entries, AND the outstanding instruction pinned with Acknowledge
     await expect(latePage.locator('li', { hasText: reportLabel })).toHaveCount(1, { timeout: 10_000 });
     await expect(latePage.getByText('map.report_added')).toBeVisible({ timeout: 10_000 });
     await expect(latePage.getByText('communication.instruction_sent')).toBeVisible({ timeout: 10_000 });
+    await expect(latePage.getByText(instructionText)).toBeVisible({ timeout: 10_000 });
+    const ackBtn = latePage.getByRole('button', { name: 'Acknowledge' });
+    await expect(ackBtn).toBeVisible({ timeout: 10_000 });
+    await assertFingerReachable(ackBtn);
   } finally {
     await ownerCtx.close();
     await lateCtx.close();
