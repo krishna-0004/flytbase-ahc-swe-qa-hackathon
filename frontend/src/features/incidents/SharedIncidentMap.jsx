@@ -346,19 +346,63 @@ export function SharedIncidentMap({
     }
   }
 
+  function handleFitAll() {
+    const viewer = viewerRef.current;
+    if (!viewer || viewer.entities.values.length === 0) return;
+    void viewer.zoomTo(viewer.entities);
+  }
+
   return (
-    <div style={{ marginBottom: 12 }}>
+    <div style={{ marginBottom: 10 }}>
+      <div style={{ position: 'relative' }}>
+        <div
+          ref={containerRef}
+          style={{
+            width: '100%',
+            height,
+            borderRadius: 10,
+            overflow: 'hidden',
+            background: '#020617',
+          }}
+        />
+        <button
+          type="button"
+          className="inc-focus"
+          onClick={handleFitAll}
+          style={{
+            position: 'absolute',
+            top: 8,
+            right: 8,
+            minHeight: 44,
+            padding: '0 12px',
+            borderRadius: 8,
+            border: '1px solid #334155',
+            background: 'rgba(15, 23, 42, 0.9)',
+            color: '#f8fafc',
+            fontWeight: 600,
+            fontSize: 13,
+            cursor: 'pointer',
+          }}
+        >
+          Fit all
+        </button>
+      </div>
       <div
-        ref={containerRef}
+        aria-label="Map legend"
         style={{
-          width: '100%',
-          height,
-          borderRadius: 10,
-          overflow: 'hidden',
-          background: '#020617',
-          position: 'relative',
+          display: 'flex',
+          flexWrap: 'wrap',
+          gap: 10,
+          marginTop: 6,
+          fontSize: 11,
+          color: '#cbd5e1',
         }}
-      />
+      >
+        <span>● <span style={{ color: '#38bdf8' }}>Drone</span></span>
+        <span>● <span style={{ color: '#facc15' }}>Report</span></span>
+        <span>● <span style={{ color: '#a78bfa' }}>Participant</span></span>
+        <span>▬ <span style={{ color: '#f97316' }}>Boundary</span></span>
+      </div>
       {incidentId && sessionToken && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
           {!drawMode ? (

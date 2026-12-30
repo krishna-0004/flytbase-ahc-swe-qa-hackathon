@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { config } from '../../config';
+import { distanceKm } from './formatters';
+import { TOKENS } from './tokens';
 
 export const inputStyle = {
   width: '100%',
@@ -113,35 +115,30 @@ export function mergeDronePositionIfNewer(mapByDrone, deviceId, payload, receive
 /**
  * Reusable point report form (supports device GPS or typed lat/lng).
  */
-export function ReportForm({ incidentId, sessionToken, onError }) {
+export function ReportForm({ incidentId, sessionToken, onError, referencePoint = null }) {
   const [label, setLabel] = useState('');
   const [status, setStatus] = useState('open');
   const [lat, setLat] = useState('');
   const [lng, setLng] = useState('');
+  const [pendingFarKm, setPendingFarKm] = useState(null);
   const [busy, setBusy] = useState(false);
 
   function handleUseLocation() {
     if (!navigator.geolocation) {
-      onError('Geolocation unavailable on this device.');
+      onError('Location is not available on this device. Please type latitude and longitude.');
       return;
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setLat(pos.coords.latitude.toFixed(6));
         setLng(pos.coords.longitude.toFixed(6));
+        setPendingFarKm(null);
       },
-      () => onError('Could not read device location.'),
+      () => onError('Location permission denied. You can still type coordinates manually.'),
     );
   }
 
-  async function handleSubmit(e) {
-    e.preventDefault();
-    const latitude = Number(lat);
-    const longitude = Number(lng);
-    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
-      onError('Enter valid numeric latitude and longitude.');
-      return;
-    }
+  async function saveReport(latitude, longitude) {
     onError('');
     setBusy(true);
     try {
@@ -156,6 +153,7 @@ export function ReportForm({ incidentId, sessionToken, onError }) {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? `report failed (${res.status})`);
       setLabel('');
+      setPendingFarKm(null);
     } catch (err) {
       onError(err.message);
     } finally {
@@ -163,10 +161,30 @@ export function ReportForm({ incidentId, sessionToken, onError }) {
     }
   }
 
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const latitude = Number(lat);
+    const longitude = Number(lng);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+      onError('Enter valid numeric latitude and longitude.');
+      return;
+    }
+    if (referencePoint && Number.isFinite(referencePoint.lat) && Number.isFinite(referencePoint.lng)) {
+      const km = distanceKm(referencePoint.lat, referencePoint.lng, latitude, longitude);
+      if (km > 20 && pendingFarKm === null) {
+        setPendingFarKm(km);
+        return;
+      }
+    }
+    await saveReport(latitude, longitude);
+  }
+
   return (
     <form onSubmit={handleSubmit} style={{ marginBottom: 14 }}>
+      <label style={{ display: 'block', fontSize: 13, color: TOKENS.textMuted, marginBottom: 4 }}>Label</label>
       <input
-        style={inputStyle}
+        className="inc-focus"
+        style={{ ...inputStyle, minHeight: TOKENS.tapMin }}
         value={label}
         onChange={(e) => setLabel(e.target.value)}
         placeholder="Report label (e.g. Gate blocked)"
@@ -174,7 +192,8 @@ export function ReportForm({ incidentId, sessionToken, onError }) {
       />
       <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
         <select
-          style={{ ...inputStyle, marginBottom: 0, flex: 1 }}
+          className="inc-focus"
+          style={{ ...inputStyle, marginBottom: 0, flex: 1, minHeight: TOKENS.tapMin }}
           value={status}
           onChange={(e) => setStatus(e.target.value)}
         >
@@ -182,27 +201,69 @@ export function ReportForm({ incidentId, sessionToken, onError }) {
           <option value="hazard">Hazard</option>
           <option value="clear">Clear</option>
         </select>
-        <button type="button" style={{ ...btnStyle, background: '#475569' }} onClick={handleUseLocation}>
+        <button
+          type="button"
+          className="inc-focus"
+          style={{ ...btnStyle, background: '#475569', minHeight: TOKENS.tapMin }}
+          onClick={handleUseLocation}
+        >
           Use my location
         </button>
       </div>
       <div style={{ display: 'flex', gap: 8 }}>
         <input
-          style={inputStyle}
+          className="inc-focus"
+          style={{ ...inputStyle, minHeight: TOKENS.tapMin }}
           value={lat}
-          onChange={(e) => setLat(e.target.value)}
+          onChange={(e) => { setLat(e.target.value); setPendingFarKm(null); }}
           placeholder="Latitude"
           required
         />
         <input
-          style={inputStyle}
+          className="inc-focus"
+          style={{ ...inputStyle, minHeight: TOKENS.tapMin }}
           value={lng}
-          onChange={(e) => setLng(e.target.value)}
+          onChange={(e) => { setLng(e.target.value); setPendingFarKm(null); }}
           placeholder="Longitude"
           required
         />
       </div>
-      <button style={btnStyle} type="submit" disabled={busy}>
+      {pendingFarKm !== null && (
+        <div
+          role="alert"
+          style={{
+            background: '#451a03',
+            border: '1px solid #f59e0b',
+            borderRadius: 8,
+            padding: 10,
+            marginBottom: 10,
+            fontSize: 13,
+            color: '#fde68a',
+          }}
+        >
+          Warning: this point is <strong>{pendingFarKm.toFixed(1)} km</strong> from the incident. Save anyway?
+          <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
+            <button
+              type="button"
+              className="inc-focus"
+              style={{ ...btnStyle, background: '#d97706', minHeight: TOKENS.tapMin }}
+              onClick={() => saveReport(Number(lat), Number(lng))}
+              disabled={busy}
+            >
+              Save anyway
+            </button>
+            <button
+              type="button"
+              className="inc-focus"
+              style={{ ...btnStyle, background: '#475569', minHeight: TOKENS.tapMin }}
+              onClick={() => setPendingFarKm(null)}
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      <button className="inc-focus" style={{ ...btnStyle, minHeight: TOKENS.tapMin, width: '100%' }} type="submit" disabled={busy}>
         {busy ? 'Sending…' : 'Add report'}
       </button>
     </form>

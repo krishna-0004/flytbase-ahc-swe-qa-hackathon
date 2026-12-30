@@ -5,32 +5,19 @@ import { config } from '../../config';
 import {
   LocationShareControl,
   ReportForm,
-  btnStyle,
   formatAge,
   formatElapsed,
-  inputStyle,
   mergeDronePositionIfNewer,
   mergeLocationIfNewer,
   upsertById,
 } from './shared';
 import { DronePanel } from './DronePanel';
 import { SharedIncidentMap } from './SharedIncidentMap';
-
-const pageStyle = {
-  minHeight: '100vh',
-  background: '#0f172a',
-  color: '#f8fafc',
-  fontFamily: 'system-ui, sans-serif',
-  padding: '16px 12px',
-};
-
-const cardStyle = {
-  maxWidth: 420,
-  margin: '0 auto',
-  background: '#1e293b',
-  borderRadius: 12,
-  padding: 18,
-};
+import { JoinTopBar } from './JoinTopBar';
+import { EmergencyBanner } from './EmergencyBanner';
+import { BottomTabs } from './BottomTabs';
+import { formatTimelineEvent } from './formatters';
+import { FOCUS_RING_CSS, TOKENS, baseButtonStyle, baseInputStyle } from './tokens';
 
 function makeRequestId() {
   return typeof crypto !== 'undefined' && crypto.randomUUID
@@ -39,8 +26,8 @@ function makeRequestId() {
 }
 
 /**
- * Phone-sized guest page: join by invite, see pinned emergency instructions until acknowledged,
- * submit and view live point reports with age, and recover state on reconnect.
+ * Phone-first responder page (also scales cleanly to desktop).
+ * Same APIs and socket behaviour; composed of small reusable components.
  */
 export function JoinPage() {
   const { token } = useParams();
@@ -48,12 +35,14 @@ export function JoinPage() {
   const [displayName, setDisplayName] = useState('');
   const [team, setTeam] = useState('Fire');
   const [joined, setJoined] = useState(null);
+  const [participants, setParticipants] = useState([]);
   const [reports, setReports] = useState([]);
   const [shapes, setShapes] = useState([]);
   const [dronePositions, setDronePositions] = useState({});
   const [participantLocations, setParticipantLocations] = useState({});
   const [instructions, setInstructions] = useState([]);
   const [timeline, setTimeline] = useState([]);
+  const [activeTab, setActiveTab] = useState('messages');
   const [closed, setClosed] = useState(false);
   const [nowMs, setNowMs] = useState(Date.now());
   const [socketObj, setSocketObj] = useState(null);
@@ -84,10 +73,9 @@ export function JoinPage() {
     });
     if (!res.ok) return;
     const data = await res.json();
+    if (Array.isArray(data.participants)) setParticipants(data.participants);
     setReports(data.reports ?? []);
-    if (Array.isArray(data.shapes)) {
-      setShapes(data.shapes);
-    }
+    if (Array.isArray(data.shapes)) setShapes(data.shapes);
     if (Array.isArray(data.locations)) {
       setParticipantLocations((prev) => {
         let next = prev;
@@ -99,6 +87,29 @@ export function JoinPage() {
     setTimeline(data.timeline ?? []);
   }
 
+  // Load initial drone positions so drones appear on the map by default
+  useEffect(() => {
+    if (!joined?.sessionToken || !joined?.incident?.id) return;
+    fetch(`${config.apiUrl}/api/incidents/${joined.incident.id}/drones`, {
+      headers: { authorization: `Bearer ${joined.sessionToken}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!Array.isArray(data?.drones)) return;
+        const now = Date.now();
+        setDronePositions((prev) => {
+          let next = prev;
+          for (const d of data.drones) {
+            if (d.global_position) {
+              next = mergeDronePositionIfNewer(next, d.id, d.global_position, now);
+            }
+          }
+          return next;
+        });
+      })
+      .catch(() => undefined);
+  }, [joined?.sessionToken, joined?.incident?.id]);
+
   useEffect(() => {
     if (!joined?.sessionToken || !joined?.incident?.id) return undefined;
     const socket = io(`${config.apiUrl}/incidents`, {
@@ -109,6 +120,11 @@ export function JoinPage() {
     socket.on('connect', () => {
       setSocketConnected(true);
       void loadRecovery(joined.incident.id, joined.sessionToken);
+    });
+    socket.on('incident:roster', (msg) => {
+      if (msg?.incidentId === joined.incident.id && Array.isArray(msg.participants)) {
+        setParticipants(msg.participants);
+      }
     });
     socket.on('incident:telemetry', (msg) => {
       if (msg?.attribute === 'global_position' && msg.deviceId) {
@@ -134,22 +150,21 @@ export function JoinPage() {
     });
     socket.on('incident:instruction_receipt', (rcpt) => {
       setInstructions((prev) =>
-        prev.map((m) => {
-          if (m.id !== rcpt.messageId) return m;
-          return {
-            ...m,
-            receipts: (m.receipts ?? []).map((r) =>
-              r.participantId === rcpt.participantId
-                ? { ...r, deliveredAt: rcpt.deliveredAt, acknowledgedAt: rcpt.acknowledgedAt, status: rcpt.status }
-                : r,
-            ),
-          };
-        }),
+        prev.map((m) =>
+          m.id !== rcpt.messageId
+            ? m
+            : {
+                ...m,
+                receipts: (m.receipts ?? []).map((r) =>
+                  r.participantId === rcpt.participantId
+                    ? { ...r, deliveredAt: rcpt.deliveredAt, acknowledgedAt: rcpt.acknowledgedAt, status: rcpt.status }
+                    : r,
+                ),
+              },
+        ),
       );
     });
-    socket.on('incident:closed', () => {
-      setClosed(true);
-    });
+    socket.on('incident:closed', () => setClosed(true));
     socket.on('disconnect', (reason) => {
       setSocketConnected(false);
       if (reason === 'io server disconnect') setClosed(true);
@@ -243,137 +258,198 @@ export function JoinPage() {
       })
     : [];
 
-  return (
-    <div style={pageStyle}>
-      <div style={cardStyle}>
-        <h2 style={{ marginTop: 0, fontSize: 20 }}>Join Incident</h2>
-        {error && <p style={{ color: '#f87171', margin: '0 0 12px' }}>{error}</p>}
+  const firstDronePos = Object.values(dronePositions)[0]?.payload?.position;
+  const referencePoint = firstDronePos
+    ? { lat: firstDronePos.latitude, lng: firstDronePos.longitude }
+    : reports[0]
+      ? { lat: Number(reports[0].latitude), lng: Number(reports[0].longitude) }
+      : null;
 
-        {closed ? (
-          <p style={{ color: '#f87171' }}>This incident has been closed. Your access has ended.</p>
-        ) : joined ? (
-          <div>
-            {unacked.map((m) => (
-              <div
-                key={m.id}
-                style={{
-                  position: 'sticky',
-                  top: 8,
-                  zIndex: 10,
-                  background: '#991b1b',
-                  border: '1px solid #f87171',
-                  borderRadius: 10,
-                  padding: 12,
-                  marginBottom: 12,
-                  // Switchable defect (BUG=A): clips banner on phone widths so Acknowledge is unreachable.
-                  ...(import.meta.env.VITE_BUG === 'A' && window.innerWidth <= 500
-                    ? { maxHeight: 36, overflow: 'hidden' }
-                    : {}),
-                }}
-              >
-                <div style={{ fontSize: 12, fontWeight: 700, color: '#fecaca' }}>EMERGENCY INSTRUCTION</div>
-                <div style={{ margin: '4px 0 8px', fontWeight: 600 }}>{m.body}</div>
-                <button
-                  type="button"
-                  style={{ ...btnStyle, width: '100%', background: '#fef08a', color: '#422006' }}
-                  onClick={() => handleAck(m.id)}
-                >
-                  Acknowledge
-                </button>
-              </div>
-            ))}
+  if (closed) {
+    return (
+      <div style={{ minHeight: '100vh', background: TOKENS.bg, color: TOKENS.text, padding: 20, fontFamily: 'system-ui, sans-serif' }}>
+        <style>{FOCUS_RING_CSS}</style>
+        <div style={{ maxWidth: 460, margin: '40px auto', background: TOKENS.surface, borderRadius: TOKENS.radius, padding: 20, border: `1px solid ${TOKENS.border}` }}>
+          <h2 style={{ marginTop: 0 }}>Access Ended</h2>
+          <p style={{ color: '#fca5a5', marginBottom: 0 }}>This incident has been closed. Your access has ended.</p>
+        </div>
+      </div>
+    );
+  }
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <p style={{ color: '#4ade80', margin: 0, fontSize: 14 }}>
-                <strong>{joined.incident?.name}</strong> ({joined.incident?.status ?? 'active'} ·{' '}
-                {formatElapsed(joined.incident?.startedAt, joined.incident?.endedAt, nowMs)} ·{' '}
-                {socketConnected ? 'Live' : 'Disconnected'}) · Joined as <strong>{joined.participant?.displayName}</strong>
-                {joined.participant?.team ? ` (${joined.participant.team})` : ''}
+  if (!joined) {
+    return (
+      <div style={{ minHeight: '100vh', background: TOKENS.bg, color: TOKENS.text, padding: 16, fontFamily: 'system-ui, sans-serif' }}>
+        <style>{FOCUS_RING_CSS}</style>
+        <div style={{ maxWidth: 440, margin: '24px auto', background: TOKENS.surface, borderRadius: TOKENS.radius, padding: 20, border: `1px solid ${TOKENS.border}` }}>
+          <h1 style={{ marginTop: 0, fontSize: 22 }}>Join Incident</h1>
+          {error && <p role="alert" style={{ color: '#fca5a5', background: '#450a0a', padding: 10, borderRadius: 8, margin: '0 0 12px' }}>{error}</p>}
+          {inviteInfo ? (
+            <form onSubmit={handleJoin}>
+              <p style={{ marginTop: 0, color: '#cbd5e1', fontSize: 14 }}>
+                Joining: <strong>{inviteInfo.incidentName}</strong>
               </p>
-              <button
-                type="button"
-                style={{ ...btnStyle, background: '#475569', fontSize: 12, padding: '5px 10px' }}
-                onClick={handleLeave}
+              <label htmlFor="guest-name" style={{ display: 'block', marginBottom: 4, fontSize: 13 }}>Your name</label>
+              <input
+                id="guest-name"
+                className="inc-focus"
+                style={{ ...baseInputStyle, marginBottom: 12 }}
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="Enter your name"
+                required
+              />
+              <label htmlFor="guest-team" style={{ display: 'block', marginBottom: 4, fontSize: 13 }}>Team</label>
+              <select
+                id="guest-team"
+                className="inc-focus"
+                style={{ ...baseInputStyle, marginBottom: 16 }}
+                value={team}
+                onChange={(e) => setTeam(e.target.value)}
               >
-                Leave
+                <option value="Fire">Fire</option>
+                <option value="Medical">Medical</option>
+                <option value="Police">Police</option>
+                <option value="Utility">Utility</option>
+              </select>
+              <button
+                className="inc-focus"
+                style={{ ...baseButtonStyle, width: '100%', minHeight: 48, background: TOKENS.success, color: '#052e16', fontWeight: 700 }}
+                type="submit"
+                disabled={busy}
+              >
+                {busy ? 'Joining…' : 'Join incident'}
               </button>
-            </div>
+            </form>
+          ) : (
+            !error && <p style={{ color: TOKENS.textMuted }}>Checking your invitation link…</p>
+          )}
+        </div>
+      </div>
+    );
+  }
 
-            <SharedIncidentMap
+  return (
+    <div style={{ minHeight: '100vh', background: TOKENS.bg, color: TOKENS.text, fontFamily: 'system-ui, sans-serif', paddingBottom: 68 }}>
+      <style>{FOCUS_RING_CSS}</style>
+      <JoinTopBar
+        incidentName={joined.incident?.name ?? 'Incident'}
+        elapsed={formatElapsed(joined.incident?.startedAt, joined.incident?.endedAt, nowMs)}
+        connected={socketConnected}
+        onLeave={handleLeave}
+      />
+
+      <EmergencyBanner instructions={unacked} onAck={handleAck} />
+
+      <main style={{ maxWidth: 960, margin: '0 auto', padding: '10px 12px' }}>
+        {error && (
+          <div role="alert" style={{ background: '#450a0a', color: '#fca5a5', border: '1px solid #f87171', borderRadius: 8, padding: 10, marginBottom: 10, fontSize: 13 }}>
+            {error}
+          </div>
+        )}
+
+        <p style={{ margin: '0 0 8px', fontSize: 13, color: TOKENS.successText }}>
+          Joined as <strong>{joined.participant?.displayName}</strong>
+          {joined.participant?.team ? ` (${joined.participant.team})` : ''}
+        </p>
+
+        {/* Large map (~half screen height) with drones visible by default */}
+        <SharedIncidentMap
+          incidentId={joined.incident.id}
+          sessionToken={joined.sessionToken}
+          isOwner={false}
+          dronePositions={dronePositions}
+          reports={reports}
+          shapes={shapes}
+          participantLocations={participantLocations}
+          socketConnected={socketConnected}
+          height="46vh"
+          onError={setError}
+        />
+
+        {activeTab === 'messages' && (
+          <section aria-label="Messages">
+            <h2 style={{ fontSize: 16, margin: '8px 0' }}>Messages ({instructions.length})</h2>
+            {instructions.length === 0 ? (
+              <p style={{ color: TOKENS.textMuted, fontSize: 14 }}>No messages yet. Urgent orders will stay pinned at the top.</p>
+            ) : (
+              instructions.map((m) => (
+                <div key={m.id} style={{ background: TOKENS.surface, border: `1px solid ${TOKENS.border}`, borderRadius: 8, padding: 12, marginBottom: 8 }}>
+                  <div style={{ fontSize: 12, color: TOKENS.textMuted, marginBottom: 4 }}>
+                    {m.priority === 'emergency' ? '▲ Emergency' : 'Message'} · {formatAge(m.createdAt, nowMs)}
+                  </div>
+                  <div style={{ fontSize: 15, fontWeight: 600 }}>{m.body}</div>
+                </div>
+              ))
+            )}
+          </section>
+        )}
+
+        {activeTab === 'report' && (
+          <section aria-label="Report">
+            <h2 style={{ fontSize: 16, margin: '8px 0' }}>Share Location & Report</h2>
+            <LocationShareControl incidentId={joined.incident.id} sessionToken={joined.sessionToken} onError={setError} />
+            <ReportForm
               incidentId={joined.incident.id}
               sessionToken={joined.sessionToken}
-              isOwner={false}
-              dronePositions={dronePositions}
-              reports={reports}
-              shapes={shapes}
-              participantLocations={participantLocations}
-              socketConnected={socketConnected}
-              height={220}
               onError={setError}
+              referencePoint={referencePoint}
             />
-            <LocationShareControl incidentId={joined.incident.id} sessionToken={joined.sessionToken} onError={setError} />
+            <h3 style={{ fontSize: 15, margin: '12px 0 6px' }}>Reports ({reports.length})</h3>
+            {reports.length === 0 ? (
+              <p style={{ color: TOKENS.textMuted, fontSize: 14 }}>No reports shared yet.</p>
+            ) : (
+              <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+                {reports.map((r) => (
+                  <li key={r.id} style={{ background: TOKENS.surface, border: `1px solid ${TOKENS.border}`, borderRadius: 8, padding: 10, marginBottom: 6 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <strong>{r.label}</strong>
+                      <span style={{ fontSize: 12, color: '#cbd5e1', textTransform: 'capitalize' }}>{r.status}</span>
+                    </div>
+                    <div style={{ fontSize: 12, color: TOKENS.textMuted, marginTop: 2 }}>
+                      {Number(r.latitude).toFixed(5)}, {Number(r.longitude).toFixed(5)} · {formatAge(r.createdAt, nowMs)}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {activeTab === 'drone' && (
+          <section aria-label="Drone">
+            <h2 style={{ fontSize: 16, margin: '8px 0' }}>Drone Feed</h2>
             <DronePanel
               incidentId={joined.incident.id}
               sessionToken={joined.sessionToken}
               socket={socketObj}
               socketConnected={socketConnected}
             />
-
-            <h3 style={{ margin: '12px 0 6px', fontSize: 15 }}>Add Point Report</h3>
-            <ReportForm incidentId={joined.incident.id} sessionToken={joined.sessionToken} onError={setError} />
-
-            <h3 style={{ margin: '12px 0 6px', fontSize: 15 }}>Live Reports ({reports.length})</h3>
-            <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 14px' }}>
-              {reports.map((r) => (
-                <li key={r.id} style={{ background: '#0f172a', borderRadius: 6, padding: '8px 10px', marginBottom: 6 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <strong>{r.label}</strong>
-                    <span style={{ fontSize: 12, color: '#cbd5e1' }}>{r.status}</span>
-                  </div>
-                  <div style={{ fontSize: 12, color: '#94a3b8' }}>
-                    {Number(r.latitude).toFixed(5)}, {Number(r.longitude).toFixed(5)} · {formatAge(r.createdAt, nowMs)}
-                  </div>
-                </li>
-              ))}
-            </ul>
-
-            <h3 style={{ margin: '12px 0 6px', fontSize: 15 }}>Timeline ({timeline.length})</h3>
-            <ul style={{ listStyle: 'none', padding: 0, margin: 0, fontSize: 12, color: '#cbd5e1' }}>
-              {timeline.map((ev) => (
-                <li key={ev.id} style={{ padding: '3px 0', borderBottom: '1px solid #334155' }}>
-                  #{ev.sequence} <strong>{ev.eventType}</strong> · {formatAge(ev.occurredAt, nowMs)}
-                </li>
-              ))}
-            </ul>
-          </div>
-        ) : inviteInfo ? (
-          <form onSubmit={handleJoin}>
-            <p style={{ marginTop: 0, color: '#cbd5e1', fontSize: 14 }}>
-              Incident: <strong>{inviteInfo.incidentName}</strong>
-            </p>
-            <label style={{ display: 'block', marginBottom: 4, fontSize: 13 }}>Your name</label>
-            <input
-              style={inputStyle}
-              value={displayName}
-              onChange={(e) => setDisplayName(e.target.value)}
-              placeholder="Enter your name"
-              required
-            />
-            <label style={{ display: 'block', marginBottom: 4, fontSize: 13 }}>Team</label>
-            <select style={inputStyle} value={team} onChange={(e) => setTeam(e.target.value)}>
-              <option value="Fire">Fire</option>
-              <option value="Medical">Medical</option>
-              <option value="Police">Police</option>
-              <option value="Utility">Utility</option>
-            </select>
-            <button style={{ ...btnStyle, width: '100%', background: '#22c55e', color: '#052e16' }} type="submit" disabled={busy}>
-              {busy ? 'Joining…' : 'Join incident'}
-            </button>
-          </form>
-        ) : (
-          !error && <p style={{ color: '#94a3b8' }}>Checking invitation…</p>
+          </section>
         )}
-      </div>
+
+        {activeTab === 'timeline' && (
+          <section aria-label="Timeline">
+            <h2 style={{ fontSize: 16, margin: '8px 0' }}>Timeline ({timeline.length})</h2>
+            {timeline.length === 0 ? (
+              <p style={{ color: TOKENS.textMuted, fontSize: 14 }}>No activity recorded yet.</p>
+            ) : (
+              <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+                {timeline.map((ev) => (
+                  <li key={ev.id} style={{ padding: '10px 4px', borderBottom: `1px solid ${TOKENS.border}`, fontSize: 14 }}>
+                    <div>{formatTimelineEvent(ev, participants)}</div>
+                    <div style={{ fontSize: 12, color: TOKENS.textMuted, marginTop: 2 }}>
+                      {formatAge(ev.occurredAt, nowMs)}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+      </main>
+
+      <BottomTabs activeTab={activeTab} onChange={setActiveTab} unreadCount={unacked.length} />
     </div>
   );
 }

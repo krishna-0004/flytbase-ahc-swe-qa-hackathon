@@ -6,6 +6,8 @@ import {
   evaluateVideoFreshness,
   formatAgeMs,
 } from './freshness';
+import { formatTelemetryLabel } from './formatters';
+import { StatusPill } from './StatusPill';
 
 const BATTERY_PERIOD_MS = 1000;
 const POSITION_PERIOD_MS = 500;
@@ -70,8 +72,7 @@ function StateBadge({ label, state, ageMs }) {
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
       <span style={{ color: '#94a3b8' }}>{label}:</span>
-      <span style={{ color: STATE_COLOR[state] ?? '#94a3b8', fontWeight: 700 }}>{state}</span>
-      <span style={{ color: '#64748b' }}>{formatAgeMs(ageMs)}</span>
+      <StatusPill state={state} ageText={formatAgeMs(ageMs)} />
     </span>
   );
 }
@@ -277,13 +278,16 @@ export function DronePanel({ incidentId, sessionToken, socket, socketConnected }
           </div>
         )}
         {extraFields.length > 0 && (
-          <div style={{ fontSize: 12, color: '#cbd5e1', borderTop: '1px solid #1e293b', paddingTop: 4 }}>
-            {extraFields.map((f) => (
-              <div key={f.key} style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: '#94a3b8' }}>{f.key}</span>
-                <span>{f.value}</span>
-              </div>
-            ))}
+          <div style={{ fontSize: 12, color: '#cbd5e1', borderTop: '1px solid #1e293b', paddingTop: 6, marginTop: 4 }}>
+            {extraFields.map((f) => {
+              const friendly = formatTelemetryLabel(f.key, f.value);
+              return (
+                <div key={f.key} style={{ display: 'flex', justifyContent: 'space-between', padding: '2px 0' }}>
+                  <span style={{ color: '#94a3b8' }}>{friendly.label}</span>
+                  <span>{friendly.value}</span>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
