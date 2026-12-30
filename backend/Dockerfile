@@ -8,4 +8,4 @@ COPY protocol protocol
 COPY backend backend
 WORKDIR /app/backend
 EXPOSE 4000
-CMD ["npx", "tsx", "src/index.ts"]
+CMD ["node", "src/index.js"]

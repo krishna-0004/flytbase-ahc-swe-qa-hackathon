@@ -8,4 +8,4 @@ COPY protocol protocol
 COPY simulator simulator
 WORKDIR /app/simulator
 EXPOSE 4100
-CMD ["npx", "tsx", "src/index.ts"]
+CMD ["node", "src/index.js"]
