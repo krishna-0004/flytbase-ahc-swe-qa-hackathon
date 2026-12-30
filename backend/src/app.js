@@ -9,6 +9,7 @@ import { SimClient } from './control/sim-client.js';
 import { VideoController } from './control/video.js';
 import { RetainedStore } from './socket/retained.js';
 import { attachSocket } from './socket/server.js';
+import { registerModules } from './modules/registry.js';
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'public');
 export function createApp(opts) {
     const app = express();
@@ -74,6 +75,7 @@ export function createApp(opts) {
         }
     });
     app.use('/api/control', controlRouter(sim, video, faults));
+    registerModules({ app, io: hub.io, publish: hub.publish, sim, video, retained, faults, clock: () => Date.now() });
     app.get('/dashboard', (_req, res) => res.sendFile(join(publicDir, 'dashboard.html')));
     app.use('/dashboard', express.static(publicDir));
     app.get('/', (_req, res) => res.redirect('/dashboard'));
