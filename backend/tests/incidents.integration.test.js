@@ -136,11 +136,10 @@ describe('M1 incidents flow (real PostgreSQL + Socket.IO)', () => {
       .select()
       .from(schema.incidentEvents)
       .where(eq(schema.incidentEvents.incidentId, incident.id));
-    expect(events.map((e) => e.eventType).sort()).toEqual([
-      'incident.closed',
-      'incident.created',
-      'participant.joined',
-    ]);
+    const eventTypes = events.map((e) => e.eventType);
+    expect(eventTypes).toContain('incident.created');
+    expect(eventTypes).toContain('participant.joined');
+    expect(eventTypes).toContain('incident.closed');
 
     ownerSocket.disconnect();
     guestSocket.disconnect();

@@ -292,3 +292,28 @@ export const locationHistory = pgTable(
     index('location_history_incident_part_time_idx').on(t.incidentId, t.participantId, t.capturedAt),
   ],
 );
+
+/**
+ * M6/M3: periodic telemetry samples (position + battery) captured while an incident is active.
+ */
+export const telemetryHistory = pgTable(
+  'telemetry_history',
+  {
+    id: text('id').primaryKey(),
+    incidentId: text('incident_id')
+      .notNull()
+      .references(() => incidents.id, { onDelete: 'cascade' }),
+    deviceId: text('device_id').notNull(),
+    attribute: text('attribute').notNull(),
+    payload: jsonb('payload').notNull(),
+    sampledAt: timestamp('sampled_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    index('telemetry_history_incident_device_time_idx').on(
+      t.incidentId,
+      t.deviceId,
+      t.attribute,
+      t.sampledAt,
+    ),
+  ],
+);

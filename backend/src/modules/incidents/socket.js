@@ -6,8 +6,12 @@
  */
 export function attachIncidentSocket(io, getService) {
   const nsp = io.of('/incidents');
-  /** @type {Set<(info: { incidentId: string, participantId: string, role: string }) => void | Promise<void>>} */
+  /** @type {Set<(info: { incidentId: string, participantId: string, role: string, isReconnect: boolean }) => void | Promise<void>>} */
   const connectListeners = new Set();
+  /** @type {Set<(info: { incidentId: string, participantId: string, role: string }) => void | Promise<void>>} */
+  const disconnectListeners = new Set();
+  /** @type {Set<string>} */
+  const seenParticipants = new Set();
 
   nsp.use(async (socket, next) => {
     try {
@@ -25,13 +29,22 @@ export function attachIncidentSocket(io, getService) {
 
   nsp.on('connection', (socket) => {
     const { incidentId, participantId, role } = socket.data;
+    const isReconnect = seenParticipants.has(participantId);
+    seenParticipants.add(participantId);
     socket.join(`incident:${incidentId}`);
     socket.join(`participant:${participantId}`);
     for (const listener of connectListeners) {
-      Promise.resolve(listener({ incidentId, participantId, role })).catch((err) => {
+      Promise.resolve(listener({ incidentId, participantId, role, isReconnect })).catch((err) => {
         console.error('[incidents/socket] onConnect listener error', err);
       });
     }
+    socket.on('disconnect', () => {
+      for (const listener of disconnectListeners) {
+        Promise.resolve(listener({ incidentId, participantId, role })).catch((err) => {
+          console.error('[incidents/socket] onDisconnect listener error', err);
+        });
+      }
+    });
   });
 
   return {
@@ -71,6 +84,15 @@ export function attachIncidentSocket(io, getService) {
     onConnect(listener) {
       connectListeners.add(listener);
       return () => connectListeners.delete(listener);
+    },
+
+    /**
+     * Subscribes to authenticated socket disconnections.
+     * @param {(info: { incidentId: string, participantId: string, role: string }) => void | Promise<void>} listener
+     */
+    onDisconnect(listener) {
+      disconnectListeners.add(listener);
+      return () => disconnectListeners.delete(listener);
     },
 
     /**

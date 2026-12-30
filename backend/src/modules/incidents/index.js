@@ -50,6 +50,7 @@ export function register(deps) {
       isParticipantConnected: (incidentId, participantId) =>
         incidentSocket.isParticipantConnected(incidentId, participantId),
       onSocketConnect: (listener) => incidentSocket.onConnect(listener),
+      onSocketDisconnect: (listener) => incidentSocket.onDisconnect(listener),
     });
   }
 

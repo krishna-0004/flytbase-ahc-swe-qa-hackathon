@@ -49,6 +49,7 @@ export function OperatorPage() {
   const [timeline, setTimeline] = useState([]);
   const [instructionBody, setInstructionBody] = useState('');
   const [nowMs, setNowMs] = useState(Date.now());
+  const [review, setReview] = useState(null);
   const [socketObj, setSocketObj] = useState(null);
   const [socketConnected, setSocketConnected] = useState(false);
   const [error, setError] = useState('');
@@ -193,6 +194,21 @@ export function OperatorPage() {
       setError(err.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleLoadReview() {
+    if (!incident) return;
+    setError('');
+    try {
+      const res = await fetch(`${config.apiUrl}/api/incidents/${incident.id}/review`, {
+        headers: { 'x-operator-key': operatorKey },
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? `review failed (${res.status})`);
+      setReview(json);
+    } catch (err) {
+      setError(err.message);
     }
   }
 
@@ -379,7 +395,7 @@ export function OperatorPage() {
               ))}
             </ul>
 
-            {incident.status === 'active' && (
+            {incident.status === 'active' ? (
               <button
                 style={{ ...btnStyle, background: '#dc2626' }}
                 type="button"
@@ -388,6 +404,33 @@ export function OperatorPage() {
               >
                 {busy ? 'Closing…' : 'Close incident'}
               </button>
+            ) : (
+              <div>
+                <button
+                  style={{ ...btnStyle, background: '#475569', marginBottom: 12 }}
+                  type="button"
+                  onClick={handleLoadReview}
+                >
+                  Load read-only review
+                </button>
+                {review && (
+                  <div style={{ background: '#0f172a', borderRadius: 8, padding: 12, fontSize: 12 }}>
+                    <h4 style={{ margin: '0 0 8px' }}>Closed Incident Review (Read-Only)</h4>
+                    <div>Attendance: {review.attendance?.length ?? 0}</div>
+                    <div>Reports: {review.reports?.length ?? 0}</div>
+                    <div>Instructions: {review.instructions?.length ?? 0}</div>
+                    <div>Location history: {review.locationHistory?.length ?? 0}</div>
+                    <div>Telemetry samples: {review.telemetrySamples?.length ?? 0}</div>
+                    <ul style={{ listStyle: 'none', padding: 0, margin: '8px 0 0' }}>
+                      {(review.timeline ?? []).map((ev) => (
+                        <li key={ev.id} style={{ padding: '2px 0', borderBottom: '1px solid #1e293b' }}>
+                          #{ev.sequence} <strong>{ev.eventType}</strong> by {ev.actorName} · {ev.occurredAt}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}

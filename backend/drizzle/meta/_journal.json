@@ -22,6 +22,13 @@
       "when": 1735559000000,
       "tag": "0002_location_history",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1735560000000,
+      "tag": "0003_telemetry_history",
+      "breakpoints": true
     }
   ]
 }
