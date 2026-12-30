@@ -5,6 +5,7 @@ import {
   messageRecipients,
   messages,
   participants,
+  teams,
 } from '../../db/schema.js';
 
 /**
@@ -18,15 +19,21 @@ export function createCommunicationRepository(db) {
       return row ?? null;
     },
 
-    async listActiveGuests(tx, incidentId) {
+    async listActiveParticipants(tx, incidentId) {
       return tx
-        .select({ id: participants.id, displayName: participants.displayName })
+        .select({
+          id: participants.id,
+          displayName: participants.displayName,
+          assignedRole: participants.assignedRole,
+          team: teams.name,
+        })
         .from(participants)
+        .leftJoin(teams, eq(teams.id, participants.teamId))
         .where(
           and(
             eq(participants.incidentId, incidentId),
-            eq(participants.assignedRole, 'guest'),
             isNull(participants.removedAt),
+            isNull(participants.leftAt),
           ),
         )
         .orderBy(asc(participants.joinedAt), asc(participants.id));
@@ -39,7 +46,11 @@ export function createCommunicationRepository(db) {
 
     async listMessagesByIncident(txOrDb, incidentId) {
       return txOrDb
-        .select({ id: messages.id })
+        .select({
+          id: messages.id,
+          audienceType: messages.audienceType,
+          audienceTargetId: messages.audienceTargetId,
+        })
         .from(messages)
         .where(eq(messages.incidentId, incidentId))
         .orderBy(asc(messages.createdAt), asc(messages.id));

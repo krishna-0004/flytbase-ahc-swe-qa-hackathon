@@ -18,6 +18,7 @@ export function register(deps) {
     eventWriter: deps.eventWriter,
     clock: deps.clock ?? (() => Date.now()),
     emitToIncident: deps.incidentRuntime.emitToIncident,
+    emitToParticipant: deps.incidentRuntime.emitToParticipant,
     isParticipantConnected: deps.incidentRuntime.isParticipantConnected,
   });
 

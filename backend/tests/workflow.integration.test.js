@@ -85,13 +85,6 @@ describe('M2/M4/M6 workflow (real PostgreSQL + Socket.IO)', () => {
     expect(reportRes.status).toBe(201);
     expect(reportRes.body.report.label).toBe('North gate');
 
-    // Guest cannot send emergency instruction
-    const guestSend = await request(appCtx.app)
-      .post(`/api/incidents/${incident.id}/instructions`)
-      .set('authorization', `Bearer ${guestToken}`)
-      .send({ body: 'Unauthorized' });
-    expect(guestSend.status).toBe(403);
-
     // Owner sends emergency instruction while guest is disconnected -> pending
     const sendRes = await request(appCtx.app)
       .post(`/api/incidents/${incident.id}/instructions`)

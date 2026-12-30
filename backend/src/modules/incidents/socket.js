@@ -12,6 +12,8 @@ export function attachIncidentSocket(io, getService) {
   const disconnectListeners = new Set();
   /** @type {Set<string>} */
   const seenParticipants = new Set();
+  /** @type {Set<string>} */
+  const voluntarilyLeft = new Set();
 
   nsp.use(async (socket, next) => {
     try {
@@ -39,6 +41,7 @@ export function attachIncidentSocket(io, getService) {
       });
     }
     socket.on('disconnect', () => {
+      if (voluntarilyLeft.has(participantId)) return;
       for (const listener of disconnectListeners) {
         Promise.resolve(listener({ incidentId, participantId, role })).catch((err) => {
           console.error('[incidents/socket] onDisconnect listener error', err);
@@ -56,6 +59,28 @@ export function attachIncidentSocket(io, getService) {
      */
     emitToIncident(incidentId, event, payload) {
       nsp.to(`incident:${incidentId}`).emit(event, payload);
+    },
+
+    /**
+     * Sends an event strictly to one participant's authenticated sockets.
+     * @param {string} participantId
+     * @param {string} event
+     * @param {any} payload
+     */
+    emitToParticipant(participantId, event, payload) {
+      nsp.to(`participant:${participantId}`).emit(event, payload);
+    },
+
+    /**
+     * Marks a participant as having left voluntarily (suppressing `disconnected` event) and kicks their sockets.
+     * @param {string} incidentId
+     * @param {string} participantId
+     */
+    disconnectParticipant(incidentId, participantId) {
+      voluntarilyLeft.add(participantId);
+      const room = `participant:${participantId}`;
+      nsp.to(room).emit('incident:left', { incidentId, participantId });
+      nsp.in(room).disconnectSockets(true);
     },
 
     /**

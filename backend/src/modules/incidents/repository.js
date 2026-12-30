@@ -5,6 +5,7 @@ import {
   invitations,
   participants,
   participantSessions,
+  teams,
 } from '../../db/schema.js';
 
 /**
@@ -58,18 +59,68 @@ export function createIncidentRepository(db) {
       return row ?? null;
     },
 
+    async ensureTeam(tx, incidentId, teamName) {
+      const existing = await tx
+        .select()
+        .from(teams)
+        .where(and(eq(teams.incidentId, incidentId), eq(teams.name, teamName)));
+      if (existing[0]) return existing[0];
+      const [created] = await tx
+        .insert(teams)
+        .values({
+          id: `team-${incidentId}-${teamName.toLowerCase()}`,
+          incidentId,
+          name: teamName,
+          type: teamName.toLowerCase(),
+          restrictedMembership: false,
+        })
+        .onConflictDoNothing()
+        .returning();
+      if (created) return created;
+      const [retry] = await tx
+        .select()
+        .from(teams)
+        .where(and(eq(teams.incidentId, incidentId), eq(teams.name, teamName)));
+      return retry;
+    },
+
+    async markParticipantLeft(tx, incidentId, participantId, leftAt) {
+      const [row] = await tx
+        .update(participants)
+        .set({ leftAt })
+        .where(and(eq(participants.incidentId, incidentId), eq(participants.id, participantId)))
+        .returning();
+      return row ?? null;
+    },
+
+    async revokeParticipantSessions(tx, incidentId, participantId, revokedAt) {
+      await tx
+        .update(participantSessions)
+        .set({ revokedAt })
+        .where(
+          and(
+            eq(participantSessions.incidentId, incidentId),
+            eq(participantSessions.participantId, participantId),
+            isNull(participantSessions.revokedAt),
+          ),
+        );
+    },
+
     async listParticipants(incidentId) {
       return db
         .select({
           id: participants.id,
           incidentId: participants.incidentId,
           displayName: participants.displayName,
+          teamId: participants.teamId,
+          team: teams.name,
           assignedRole: participants.assignedRole,
           joinedAt: participants.joinedAt,
           leftAt: participants.leftAt,
           removedAt: participants.removedAt,
         })
         .from(participants)
+        .leftJoin(teams, eq(teams.id, participants.teamId))
         .where(eq(participants.incidentId, incidentId))
         .orderBy(asc(participants.joinedAt), asc(participants.id));
     },

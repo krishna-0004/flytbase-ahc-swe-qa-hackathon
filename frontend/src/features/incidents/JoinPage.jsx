@@ -45,6 +45,7 @@ export function JoinPage() {
   const { token } = useParams();
   const [inviteInfo, setInviteInfo] = useState(null);
   const [displayName, setDisplayName] = useState('');
+  const [team, setTeam] = useState('Fire');
   const [joined, setJoined] = useState(null);
   const [reports, setReports] = useState([]);
   const [dronePositions, setDronePositions] = useState({});
@@ -163,6 +164,7 @@ export function JoinPage() {
         body: JSON.stringify({
           displayName: displayName.trim(),
           requestId: requestIdRef.current,
+          team,
         }),
       });
       const json = await res.json();
@@ -172,6 +174,24 @@ export function JoinPage() {
       setError(err.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleLeave() {
+    if (!joined) return;
+    setError('');
+    try {
+      const res = await fetch(`${config.apiUrl}/api/incidents/${joined.incident.id}/leave`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${joined.sessionToken}` },
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error ?? `leave failed (${res.status})`);
+      }
+      setClosed(true);
+    } catch (err) {
+      setError(err.message);
     }
   }
 
@@ -254,9 +274,19 @@ export function JoinPage() {
               </div>
             ))}
 
-            <p style={{ color: '#4ade80', marginTop: 0, fontSize: 14 }}>
-              <strong>{joined.incident?.name}</strong> · Joined as <strong>{joined.participant?.displayName}</strong>
-            </p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <p style={{ color: '#4ade80', margin: 0, fontSize: 14 }}>
+                <strong>{joined.incident?.name}</strong> · Joined as <strong>{joined.participant?.displayName}</strong>
+                {joined.participant?.team ? ` (${joined.participant.team})` : ''}
+              </p>
+              <button
+                type="button"
+                style={{ ...btnStyle, background: '#475569', fontSize: 12, padding: '5px 10px' }}
+                onClick={handleLeave}
+              >
+                Leave
+              </button>
+            </div>
 
             <SharedIncidentMap
               dronePositions={dronePositions}
@@ -313,6 +343,13 @@ export function JoinPage() {
               placeholder="Enter your name"
               required
             />
+            <label style={{ display: 'block', marginBottom: 4, fontSize: 13 }}>Team</label>
+            <select style={inputStyle} value={team} onChange={(e) => setTeam(e.target.value)}>
+              <option value="Fire">Fire</option>
+              <option value="Medical">Medical</option>
+              <option value="Police">Police</option>
+              <option value="Utility">Utility</option>
+            </select>
             <button style={{ ...btnStyle, width: '100%', background: '#22c55e', color: '#052e16' }} type="submit" disabled={busy}>
               {busy ? 'Joining…' : 'Join incident'}
             </button>

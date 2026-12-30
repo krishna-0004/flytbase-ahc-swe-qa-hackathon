@@ -48,6 +48,9 @@ export function OperatorPage() {
   const [instructions, setInstructions] = useState([]);
   const [timeline, setTimeline] = useState([]);
   const [instructionBody, setInstructionBody] = useState('');
+  const [msgPriority, setMsgPriority] = useState('emergency');
+  const [audienceType, setAudienceType] = useState('all');
+  const [audienceTarget, setAudienceTarget] = useState('Fire');
   const [nowMs, setNowMs] = useState(Date.now());
   const [review, setReview] = useState(null);
   const [socketObj, setSocketObj] = useState(null);
@@ -184,7 +187,12 @@ export function OperatorPage() {
           'content-type': 'application/json',
           authorization: `Bearer ${sessionToken}`,
         },
-        body: JSON.stringify({ body: instructionBody.trim() }),
+        body: JSON.stringify({
+          body: instructionBody.trim(),
+          priority: msgPriority,
+          audienceType,
+          audienceTargetId: audienceType === 'all' ? null : audienceTarget,
+        }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? `failed (${res.status})`);
@@ -308,8 +316,10 @@ export function OperatorPage() {
                     justifyContent: 'space-between',
                   }}
                 >
-                  <span>{p.displayName}</span>
-                  <span style={{ color: '#94a3b8', fontSize: 13 }}>{p.assignedRole}</span>
+                  <span>{p.displayName}{p.team ? ` (${p.team})` : ''}</span>
+                  <span style={{ color: '#94a3b8', fontSize: 13 }}>
+                    {p.leftAt ? 'left' : p.assignedRole}
+                  </span>
                 </li>
               ))}
             </ul>
@@ -318,6 +328,32 @@ export function OperatorPage() {
               <>
                 <h3 style={{ margin: '14px 0 6px', fontSize: 16 }}>Emergency Instruction</h3>
                 <form onSubmit={handleSendInstruction} style={{ marginBottom: 14 }}>
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+                    <select style={{ ...inputStyle, marginBottom: 0, flex: 1 }} value={msgPriority} onChange={(e) => setMsgPriority(e.target.value)}>
+                      <option value="emergency">Emergency</option>
+                      <option value="normal">Normal</option>
+                    </select>
+                    <select style={{ ...inputStyle, marginBottom: 0, flex: 1 }} value={audienceType} onChange={(e) => setAudienceType(e.target.value)}>
+                      <option value="all">Everyone</option>
+                      <option value="team">Team</option>
+                      <option value="person">Person</option>
+                    </select>
+                    {audienceType === 'team' && (
+                      <select style={{ ...inputStyle, marginBottom: 0, flex: 1 }} value={audienceTarget} onChange={(e) => setAudienceTarget(e.target.value)}>
+                        <option value="Fire">Fire</option>
+                        <option value="Medical">Medical</option>
+                        <option value="Police">Police</option>
+                        <option value="Utility">Utility</option>
+                      </select>
+                    )}
+                    {audienceType === 'person' && (
+                      <select style={{ ...inputStyle, marginBottom: 0, flex: 1 }} value={audienceTarget} onChange={(e) => setAudienceTarget(e.target.value)}>
+                        {participants.map((p) => (
+                          <option key={p.id} value={p.id}>{p.displayName}</option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
                   <input
                     style={inputStyle}
                     value={instructionBody}

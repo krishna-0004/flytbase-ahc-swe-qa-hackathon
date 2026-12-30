@@ -10,6 +10,7 @@ const createIncidentSchema = z.object({
 const joinSchema = z.object({
   displayName: z.string().trim().min(1).max(80),
   requestId: z.string().trim().min(1).max(120),
+  team: z.enum(['Fire', 'Medical', 'Police', 'Utility']).optional(),
 });
 
 function readSessionToken(req) {
@@ -69,6 +70,15 @@ export function createIncidentRouter(service, { operatorKey }) {
     }
   });
 
+  r.post('/incidents/:id/leave', async (req, res) => {
+    try {
+      const result = await service.leaveIncident(req.params.id, readSessionToken(req));
+      return res.json(result);
+    } catch (err) {
+      return handleError(res, err);
+    }
+  });
+
   r.get('/invitations/:token', async (req, res) => {
     try {
       const result = await service.inspectInvitation(req.params.token);
@@ -88,6 +98,7 @@ export function createIncidentRouter(service, { operatorKey }) {
         inviteToken: req.params.token,
         displayName: parsed.data.displayName,
         requestId: parsed.data.requestId,
+        team: parsed.data.team,
       });
       return res.status(result.alreadyJoined ? 200 : 201).json(result);
     } catch (err) {

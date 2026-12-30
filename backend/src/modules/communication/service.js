@@ -19,6 +19,7 @@ export class CommunicationError extends Error {
  *   eventWriter: { append: (tx: any, event: any) => Promise<any> },
  *   clock: () => number,
  *   emitToIncident?: (incidentId: string, event: string, payload: any) => void,
+ *   emitToParticipant?: (participantId: string, event: string, payload: any) => void,
  *   isParticipantConnected?: (incidentId: string, participantId: string) => boolean,
  * }} deps
  */
@@ -28,18 +29,32 @@ export function createCommunicationService({
   eventWriter,
   clock,
   emitToIncident,
+  emitToParticipant,
   isParticipantConnected,
 }) {
   return {
     /**
-     * Sends an emergency instruction (owner only) to all active guest participants.
-     * @param {{ incidentId: string, participant: any, body: string, requestId?: string }} input
+     * Sends a normal or emergency message to everyone, one team, or one person.
+     * Recipients are resolved server-side at send time; socket emission is strictly per-recipient.
+     * @param {{
+     *   incidentId: string,
+     *   participant: any,
+     *   body: string,
+     *   priority?: 'normal' | 'emergency',
+     *   audienceType?: 'all' | 'team' | 'person',
+     *   audienceTargetId?: string | null,
+     *   requestId?: string,
+     * }} input
      */
-    async sendInstruction({ incidentId, participant, body, requestId }) {
-      if (participant.assignedRole !== 'owner') {
-        throw new CommunicationError(403, 'only the incident owner can send instructions');
-      }
-
+    async sendInstruction({
+      incidentId,
+      participant,
+      body,
+      priority = 'emergency',
+      audienceType = 'all',
+      audienceTargetId = null,
+      requestId,
+    }) {
       const now = new Date(clock());
       const messageId = `msg-${randomUUID()}`;
 
@@ -48,22 +63,37 @@ export function createCommunicationService({
         if (!incident) throw new CommunicationError(404, 'incident not found');
         if (incident.status !== 'active') throw new CommunicationError(410, 'incident is closed');
 
-        const guests = await repo.listActiveGuests(tx, incidentId);
+        const active = await repo.listActiveParticipants(tx, incidentId);
+        let recipientsList;
+        if (audienceType === 'all') {
+          recipientsList = active.filter((p) => p.id !== participant.id);
+        } else if (audienceType === 'team') {
+          if (!audienceTargetId) throw new CommunicationError(400, 'team target is required');
+          recipientsList = active.filter((p) => p.id !== participant.id && p.team === audienceTargetId);
+        } else if (audienceType === 'person') {
+          if (!audienceTargetId) throw new CommunicationError(400, 'person target is required');
+          recipientsList = active.filter((p) => p.id === audienceTargetId && p.id !== participant.id);
+        } else {
+          throw new CommunicationError(400, 'invalid audienceType');
+        }
+
         const message = await repo.insertMessage(tx, {
           id: messageId,
           incidentId,
           authorParticipantId: participant.id,
           body,
-          priority: 'emergency',
+          priority,
+          audienceType,
+          audienceTargetId: audienceType === 'all' ? null : audienceTargetId,
           createdAt: now,
         });
 
         await repo.insertRecipients(
           tx,
-          guests.map((g) => ({ messageId, incidentId, participantId: g.id })),
+          recipientsList.map((g) => ({ messageId, incidentId, participantId: g.id })),
         );
 
-        const receipts = guests.map((g) => {
+        const receipts = recipientsList.map((g) => {
           const connected = isParticipantConnected ? isParticipantConnected(incidentId, g.id) : false;
           return {
             messageId,
@@ -82,7 +112,13 @@ export function createCommunicationService({
           eventType: 'communication.instruction_sent',
           objectType: 'message',
           objectId: messageId,
-          payload: { body, priority: 'emergency', recipientCount: guests.length },
+          payload: {
+            body,
+            priority,
+            audienceType,
+            audienceTargetId: audienceType === 'all' ? null : audienceTargetId,
+            recipientCount: recipientsList.length,
+          },
           occurredAt: now,
           requestId: requestId ?? null,
         });
@@ -91,7 +127,7 @@ export function createCommunicationService({
           ...message,
           receipts: receipts.map((r, i) => ({
             participantId: r.participantId,
-            displayName: guests[i].displayName,
+            displayName: recipientsList[i].displayName,
             deliveredAt: r.deliveredAt,
             acknowledgedAt: r.acknowledgedAt,
             status: r.deliveredAt ? 'delivered' : 'pending',
@@ -99,7 +135,15 @@ export function createCommunicationService({
         };
       });
 
-      emitToIncident?.(incidentId, 'incident:instruction', result);
+      // Emit strictly to intended recipients + sender so private/team messages never leak.
+      if (emitToParticipant) {
+        for (const r of result.receipts) {
+          emitToParticipant(r.participantId, 'incident:instruction', result);
+        }
+        emitToParticipant(participant.id, 'incident:instruction', result);
+      } else {
+        emitToIncident?.(incidentId, 'incident:instruction', result);
+      }
       return result;
     },
 
@@ -191,11 +235,16 @@ export function createCommunicationService({
      */
     async enrollLateJoinerInTx(tx, { incidentId, participant, now }) {
       const existingMessages = await repo.listMessagesByIncident(tx, incidentId);
-      if (existingMessages.length === 0) return;
+      const eligible = existingMessages.filter(
+        (m) =>
+          m.audienceType === 'all' ||
+          (m.audienceType === 'team' && participant.team && m.audienceTargetId === participant.team),
+      );
+      if (eligible.length === 0) return;
 
       const insertedRecipients = await repo.insertRecipients(
         tx,
-        existingMessages.map((m) => ({
+        eligible.map((m) => ({
           messageId: m.id,
           incidentId,
           participantId: participant.id,
@@ -237,11 +286,16 @@ export function createCommunicationService({
       const all = await repo.listMessagesWithReceipts(incidentId);
       if (participant.assignedRole === 'owner') return all;
       return all
-        .filter((m) => m.receipts.some((r) => r.participantId === participant.id))
-        .map((m) => ({
-          ...m,
-          receipts: m.receipts.filter((r) => r.participantId === participant.id),
-        }));
+        .filter(
+          (m) =>
+            m.authorParticipantId === participant.id ||
+            m.receipts.some((r) => r.participantId === participant.id),
+        )
+        .map((m) =>
+          m.authorParticipantId === participant.id
+            ? m
+            : { ...m, receipts: m.receipts.filter((r) => r.participantId === participant.id) },
+        );
     },
   };
 }

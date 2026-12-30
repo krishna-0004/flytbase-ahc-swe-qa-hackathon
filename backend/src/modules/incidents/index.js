@@ -34,6 +34,7 @@ export function register(deps) {
     clock: deps.clock ?? (() => Date.now()),
     onRosterChange: (incidentId, participants) => incidentSocket.emitRoster(incidentId, participants),
     onIncidentClosed: (incidentId) => incidentSocket.disconnectIncident(incidentId),
+    onParticipantLeft: (incidentId, participantId) => incidentSocket.disconnectParticipant(incidentId, participantId),
     onParticipantJoinedInTx: async (tx, ctx) => {
       if (deps.incidentRuntime?.onParticipantJoinedInTx) {
         await deps.incidentRuntime.onParticipantJoinedInTx(tx, ctx);
@@ -47,6 +48,7 @@ export function register(deps) {
       readSessionToken,
       listParticipants: (incidentId) => repo.listParticipants(incidentId),
       emitToIncident: (incidentId, event, payload) => incidentSocket.emitToIncident(incidentId, event, payload),
+      emitToParticipant: (participantId, event, payload) => incidentSocket.emitToParticipant(participantId, event, payload),
       isParticipantConnected: (incidentId, participantId) =>
         incidentSocket.isParticipantConnected(incidentId, participantId),
       onSocketConnect: (listener) => incidentSocket.onConnect(listener),

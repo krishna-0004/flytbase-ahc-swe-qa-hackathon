@@ -201,6 +201,8 @@ export const messages = pgTable(
     authorParticipantId: text('author_participant_id').notNull(),
     body: text('body').notNull(),
     priority: text('priority').notNull().default('emergency'),
+    audienceType: text('audience_type').notNull().default('all'),
+    audienceTargetId: text('audience_target_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
   },
   (t) => [

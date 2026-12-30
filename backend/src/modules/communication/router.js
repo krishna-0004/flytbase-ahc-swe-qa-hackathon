@@ -4,6 +4,9 @@ import { CommunicationError } from './service.js';
 
 const sendInstructionSchema = z.object({
   body: z.string().trim().min(1).max(500),
+  priority: z.enum(['normal', 'emergency']).default('emergency'),
+  audienceType: z.enum(['all', 'team', 'person']).default('all'),
+  audienceTargetId: z.string().trim().min(1).max(120).optional().nullable(),
   requestId: z.string().trim().min(1).max(120).optional(),
 });
 
