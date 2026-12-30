@@ -11,6 +11,7 @@
     "test:l3": "playwright test tests/l3.spec.js"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.49.1"
   },
   "dependencies": {
