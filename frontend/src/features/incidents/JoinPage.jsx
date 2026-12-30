@@ -17,6 +17,7 @@ import { JoinTopBar } from './JoinTopBar';
 import { EmergencyBanner } from './EmergencyBanner';
 import { BottomTabs } from './BottomTabs';
 import { formatTimelineEvent } from './formatters';
+import { buildCatchUpSummary } from './attention';
 import { FOCUS_RING_CSS, TOKENS, baseButtonStyle, baseInputStyle } from './tokens';
 
 function makeRequestId() {
@@ -42,6 +43,11 @@ export function JoinPage() {
   const [participantLocations, setParticipantLocations] = useState({});
   const [instructions, setInstructions] = useState([]);
   const [timeline, setTimeline] = useState([]);
+  const [droneRequests, setDroneRequests] = useState([]);
+  const [showCatchUp, setShowCatchUp] = useState(true);
+  const [reqNote, setReqNote] = useState('');
+  const [reqLat, setReqLat] = useState('18.5613');
+  const [reqLng, setReqLng] = useState('73.6944');
   const [activeTab, setActiveTab] = useState('messages');
   const [closed, setClosed] = useState(false);
   const [nowMs, setNowMs] = useState(Date.now());
@@ -83,6 +89,7 @@ export function JoinPage() {
         return next;
       });
     }
+    if (Array.isArray(data.droneRequests)) setDroneRequests(data.droneRequests);
     setInstructions(data.instructions ?? []);
     setTimeline(data.timeline ?? []);
   }
@@ -120,6 +127,9 @@ export function JoinPage() {
     socket.on('connect', () => {
       setSocketConnected(true);
       void loadRecovery(joined.incident.id, joined.sessionToken);
+    });
+    socket.on('incident:drone_request', (req) => {
+      setDroneRequests((prev) => upsertById(prev, req));
     });
     socket.on('incident:roster', (msg) => {
       if (msg?.incidentId === joined.incident.id && Array.isArray(msg.participants)) {
@@ -198,6 +208,32 @@ export function JoinPage() {
       setError(err.message);
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function handleAskDroneTeam(e) {
+    e.preventDefault();
+    if (!joined) return;
+    setError('');
+    try {
+      const res = await fetch(`${config.apiUrl}/api/incidents/${joined.incident.id}/drone-requests`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${joined.sessionToken}`,
+        },
+        body: JSON.stringify({
+          latitude: Number(reqLat),
+          longitude: Number(reqLng),
+          note: reqNote.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? `request failed (${res.status})`);
+      setReqNote('');
+      setDroneRequests((prev) => upsertById(prev, json.request));
+    } catch (err) {
+      setError(err.message);
     }
   }
 
@@ -339,7 +375,22 @@ export function JoinPage() {
         onLeave={handleLeave}
       />
 
-      <EmergencyBanner instructions={unacked} onAck={handleAck} />
+        <EmergencyBanner instructions={unacked} onAck={handleAck} />
+
+        {showCatchUp && (reports.length > 0 || shapes.length > 0 || unacked.length > 0) && (() => {
+          const catchUp = buildCatchUpSummary({ shapes, instructions, reports, timeline, participants });
+          return (
+            <div style={{ background: TOKENS.surface, border: `1px solid ${TOKENS.border}`, borderRadius: 10, padding: 10, marginBottom: 10, fontSize: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong>Catch-up Summary</strong>
+                <button type="button" onClick={() => setShowCatchUp(false)} style={{ background: 'transparent', border: 'none', color: TOKENS.textMuted, cursor: 'pointer', fontSize: 14 }}>✕</button>
+              </div>
+              <div style={{ color: '#cbd5e1', marginTop: 4 }}>
+                Boundary: {catchUp.boundaryLabel} · Hazards: {catchUp.openHazardsCount} · Active orders: {catchUp.activeInstructionsCount}
+              </div>
+            </div>
+          );
+        })()}
 
       <main style={{ maxWidth: 960, margin: '0 auto', padding: '10px 12px' }}>
         {error && (
@@ -391,6 +442,21 @@ export function JoinPage() {
           <section aria-label="Report">
             <h2 style={{ fontSize: 16, margin: '8px 0' }}>Share Location & Report</h2>
             <LocationShareControl incidentId={joined.incident.id} sessionToken={joined.sessionToken} onError={setError} />
+            <form onSubmit={handleAskDroneTeam} style={{ background: TOKENS.surface, border: `1px solid ${TOKENS.border}`, borderRadius: 8, padding: 10, marginBottom: 12 }}>
+              <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>Ask Drone Team</div>
+              <input className="inc-focus" style={{ ...baseInputStyle, marginBottom: 6 }} value={reqNote} onChange={(e) => setReqNote(e.target.value)} placeholder="What should the drone inspect?" />
+              <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+                <input className="inc-focus" style={baseInputStyle} value={reqLat} onChange={(e) => setReqLat(e.target.value)} placeholder="Lat" />
+                <input className="inc-focus" style={baseInputStyle} value={reqLng} onChange={(e) => setReqLng(e.target.value)} placeholder="Lng" />
+              </div>
+              <button type="submit" className="inc-focus" style={{ ...baseButtonStyle, width: '100%', background: '#0369a1' }}>Ask drone team</button>
+              {droneRequests.map((req) => (
+                <div key={req.id} style={{ fontSize: 12, color: '#cbd5e1', marginTop: 6 }}>
+                  {req.note || 'Inspect location'} — <strong style={{ textTransform: 'capitalize' }}>{req.status}</strong>
+                  {req.assignedDroneId ? ` (${req.assignedDroneId})` : ''}
+                </div>
+              ))}
+            </form>
             <ReportForm
               incidentId={joined.incident.id}
               sessionToken={joined.sessionToken}

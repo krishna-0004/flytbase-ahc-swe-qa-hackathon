@@ -101,16 +101,21 @@ export function register(deps) {
       return res.status(403).json({ error: 'forbidden' });
     }
 
-    const [participants, reports, locations, shapes, instructions, timeline] = await Promise.all([
+    const [participants, reports, locations, shapes, droneRequests, instructions, timeline] = await Promise.all([
       deps.incidentRuntime.listParticipants(req.params.id),
       deps.incidentRuntime.listReports ? deps.incidentRuntime.listReports(req.params.id) : [],
       deps.incidentRuntime.listLatestLocations ? deps.incidentRuntime.listLatestLocations(req.params.id) : [],
       deps.incidentRuntime.listShapes ? deps.incidentRuntime.listShapes(req.params.id) : [],
+      deps.incidentRuntime.listDroneRequests ? deps.incidentRuntime.listDroneRequests(req.params.id) : [],
       deps.incidentRuntime.listInstructionsForParticipant
         ? deps.incidentRuntime.listInstructionsForParticipant(req.params.id, auth.participant)
         : [],
       repo.listRecentEvents(req.params.id, 30),
     ]);
+
+    const connectedIds = deps.incidentRuntime.getConnectedParticipantIds
+      ? deps.incidentRuntime.getConnectedParticipantIds(req.params.id)
+      : [];
 
     // Switchable defect (BUG=C): omit outstanding instructions from guest recovery snapshot.
     const hideInstructionsForGuest = process.env.BUG === 'C' && auth.participant.assignedRole === 'guest';
@@ -118,9 +123,11 @@ export function register(deps) {
     return res.json({
       incident: auth.incident,
       participants,
+      connectedIds,
       reports,
       locations,
       shapes,
+      droneRequests,
       instructions: hideInstructionsForGuest ? [] : instructions,
       timeline,
     });

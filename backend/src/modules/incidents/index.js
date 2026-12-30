@@ -51,6 +51,7 @@ export function register(deps) {
       emitToParticipant: (participantId, event, payload) => incidentSocket.emitToParticipant(participantId, event, payload),
       isParticipantConnected: (incidentId, participantId) =>
         incidentSocket.isParticipantConnected(incidentId, participantId),
+      getConnectedParticipantIds: (incidentId) => incidentSocket.getConnectedParticipantIds(incidentId),
       onSocketConnect: (listener) => incidentSocket.onConnect(listener),
       onSocketDisconnect: (listener) => incidentSocket.onDisconnect(listener),
     });

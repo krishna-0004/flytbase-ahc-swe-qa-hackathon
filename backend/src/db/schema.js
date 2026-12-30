@@ -350,3 +350,32 @@ export const mapShapes = pgTable(
     index('map_shapes_incident_idx').on(t.incidentId),
   ],
 );
+
+/**
+ * M5/tasks: guest requests asking the drone team to inspect a map location.
+ */
+export const droneRequests = pgTable(
+  'drone_requests',
+  {
+    id: text('id').primaryKey(),
+    incidentId: text('incident_id')
+      .notNull()
+      .references(() => incidents.id, { onDelete: 'cascade' }),
+    requesterParticipantId: text('requester_participant_id').notNull(),
+    latitude: doublePrecision('latitude').notNull(),
+    longitude: doublePrecision('longitude').notNull(),
+    note: text('note').notNull().default(''),
+    status: text('status').notNull().default('pending'),
+    assignedDroneId: text('assigned_drone_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.incidentId, t.requesterParticipantId],
+      foreignColumns: [participants.incidentId, participants.id],
+      name: 'drone_requests_requester_scope_fk',
+    }),
+    index('drone_requests_incident_idx').on(t.incidentId, t.createdAt),
+  ],
+);

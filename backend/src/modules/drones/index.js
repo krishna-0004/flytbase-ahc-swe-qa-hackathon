@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { DRONE_ATTRIBUTES, parseTopic, topic } from '@cockpit/protocol';
+import { DEVICES_TOPIC, DRONE_ATTRIBUTES, parseTopic, topic } from '@cockpit/protocol';
 
 /**
  * Drone and telemetry management module (fleet state, telemetry feeds, and media status).
@@ -15,6 +15,13 @@ export function register(deps) {
   const nsp = deps.io.of('/incidents');
 
   deps.incidentRuntime.onPublish = (msg) => {
+    if (msg.topic === DEVICES_TOPIC && Array.isArray(msg.payload)) {
+      const drones = msg.payload
+        .filter((d) => d.type === 'drone')
+        .map((d) => ({ id: d.id, name: d.name }));
+      nsp.emit('incident:devices', { drones });
+      return;
+    }
     const parsed = parseTopic(msg.topic);
     if (!parsed || !parsed.deviceId.startsWith('drone-')) return;
     let payload = msg.payload;

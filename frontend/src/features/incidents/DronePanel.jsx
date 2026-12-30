@@ -145,9 +145,18 @@ export function DronePanel({ incidentId, sessionToken, socket, socketConnected }
         };
       });
     };
+    const onDevices = (msg) => {
+      if (!Array.isArray(msg?.drones)) return;
+      setDrones(msg.drones);
+      setSelectedId((prev) =>
+        msg.drones.some((d) => d.id === prev) ? prev : (msg.drones[0]?.id ?? ''),
+      );
+    };
     socket.on('incident:telemetry', onTelemetry);
+    socket.on('incident:devices', onDevices);
     return () => {
       socket.off('incident:telemetry', onTelemetry);
+      socket.off('incident:devices', onDevices);
     };
   }, [socket]);
 

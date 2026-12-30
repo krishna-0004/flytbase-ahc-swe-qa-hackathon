@@ -43,6 +43,13 @@
       "when": 1735562000000,
       "tag": "0005_shapes_refs",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1735563000000,
+      "tag": "0006_drone_requests",
+      "breakpoints": true
     }
   ]
 }

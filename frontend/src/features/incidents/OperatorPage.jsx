@@ -14,6 +14,7 @@ import { DronePanel } from './DronePanel';
 import { SharedIncidentMap } from './SharedIncidentMap';
 import { StatusPill } from './StatusPill';
 import { formatTimelineEvent } from './formatters';
+import { computeNeedsAttention } from './attention';
 import { FOCUS_RING_CSS, TOKENS, baseButtonStyle, baseInputStyle } from './tokens';
 
 const LAYOUT_CSS = `
@@ -48,6 +49,10 @@ export function OperatorPage() {
   const [sessionToken, setSessionToken] = useState('');
   const [inviteToken, setInviteToken] = useState('');
   const [participants, setParticipants] = useState([]);
+  const [connectedIds, setConnectedIds] = useState([]);
+  const [droneRequests, setDroneRequests] = useState([]);
+  const [reviewTypeFilter, setReviewTypeFilter] = useState('all');
+  const [reviewPersonFilter, setReviewPersonFilter] = useState('all');
   const [reports, setReports] = useState([]);
   const [shapes, setShapes] = useState([]);
   const [dronePositions, setDronePositions] = useState({});
@@ -84,6 +89,8 @@ export function OperatorPage() {
     if (rosterVersionRef.current === rosterVersionBefore) {
       setParticipants(data.participants ?? []);
     }
+    if (Array.isArray(data.connectedIds)) setConnectedIds(data.connectedIds);
+    if (Array.isArray(data.droneRequests)) setDroneRequests(data.droneRequests);
     setReports(data.reports ?? []);
     if (Array.isArray(data.shapes)) setShapes(data.shapes);
     if (Array.isArray(data.locations)) {
@@ -129,6 +136,14 @@ export function OperatorPage() {
       void loadRecovery(incident.id, sessionToken);
     });
     socket.on('disconnect', () => setSocketConnected(false));
+    socket.on('incident:presence', (msg) => {
+      if (msg?.incidentId === incident.id && Array.isArray(msg.connectedIds)) {
+        setConnectedIds(msg.connectedIds);
+      }
+    });
+    socket.on('incident:drone_request', (req) => {
+      setDroneRequests((prev) => upsertById(prev, req));
+    });
     socket.on('incident:roster', (msg) => {
       if (msg?.incidentId === incident.id && Array.isArray(msg.participants)) {
         rosterVersionRef.current += 1;
@@ -276,6 +291,25 @@ export function OperatorPage() {
   }
 
   const inviteUrl = inviteToken ? `${window.location.origin}/join/${inviteToken}` : '';
+
+  async function handleUpdateDroneRequest(requestId, status, assignedDroneId = null) {
+    if (!incident) return;
+    try {
+      const res = await fetch(`${config.apiUrl}/api/incidents/${incident.id}/drone-requests/${requestId}`, {
+        method: 'PUT',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({ status, assignedDroneId }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? `update failed (${res.status})`);
+      setDroneRequests((prev) => upsertById(prev, json.request));
+    } catch (err) {
+      setError(err.message);
+    }
+  }
 
   async function handleCopyInvite() {
     if (!inviteUrl) return;
@@ -464,7 +498,9 @@ export function OperatorPage() {
                       </span>
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 12, color: TOKENS.textMuted }}>
-                      <span>{p.leftAt ? 'Left' : socketConnected ? 'Connected' : 'Disconnected'}</span>
+                      <span>
+                        {p.leftAt ? 'Left' : connectedIds.includes(p.id) ? '● Connected' : '✕ Disconnected'}
+                      </span>
                       {ackStatus && (
                         <span style={{ color: ackStatus === 'acknowledged' ? TOKENS.successText : ackStatus === 'delivered' ? '#7dd3fc' : TOKENS.warningText }}>
                           {ackStatus}
@@ -521,29 +557,91 @@ export function OperatorPage() {
                 >
                   Load read-only review
                 </button>
-                {review && (
-                  <div style={{ background: TOKENS.surfaceAlt, borderRadius: 8, padding: 12, fontSize: 13 }}>
-                    <h4 style={{ margin: '0 0 8px' }}>Closed Incident Review (Read-Only)</h4>
-                    <div>Attendance: {review.attendance?.length ?? 0}</div>
-                    <div>Reports: {review.reports?.length ?? 0}</div>
-                    <div>Instructions: {review.instructions?.length ?? 0}</div>
-                    <div>Location history: {review.locationHistory?.length ?? 0}</div>
-                    <div>Telemetry samples: {review.telemetrySamples?.length ?? 0}</div>
-                    <ul style={{ listStyle: 'none', padding: 0, margin: '8px 0 0' }}>
-                      {(review.timeline ?? []).map((ev) => (
-                        <li key={ev.id} style={{ padding: '4px 0', borderBottom: `1px solid ${TOKENS.border}` }}>
-                          {formatTimelineEvent(ev, review.attendance)} · {ev.occurredAt}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+                {review && (() => {
+                  const evTypes = [...new Set((review.timeline ?? []).map((e) => e.eventType))];
+                  const filtered = (review.timeline ?? []).filter((e) => {
+                    if (reviewTypeFilter !== 'all' && e.eventType !== reviewTypeFilter) return false;
+                    if (reviewPersonFilter !== 'all' && e.actorId !== reviewPersonFilter) return false;
+                    return true;
+                  });
+                  return (
+                    <div style={{ background: TOKENS.surfaceAlt, borderRadius: 8, padding: 12, fontSize: 13 }}>
+                      <h4 style={{ margin: '0 0 8px' }}>Closed Incident Review (Read-Only)</h4>
+                      <div>Attendance: {review.attendance?.length ?? 0} · Reports: {review.reports?.length ?? 0} · Instructions: {review.instructions?.length ?? 0} · Telemetry: {review.telemetrySamples?.length ?? 0}</div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '8px 0' }}>
+                        <select style={{ ...baseInputStyle, width: 'auto', minHeight: 36, fontSize: 12 }} value={reviewTypeFilter} onChange={(e) => setReviewTypeFilter(e.target.value)}>
+                          <option value="all">All types</option>
+                          {evTypes.map((t) => <option key={t} value={t}>{t}</option>)}
+                        </select>
+                        <select style={{ ...baseInputStyle, width: 'auto', minHeight: 36, fontSize: 12 }} value={reviewPersonFilter} onChange={(e) => setReviewPersonFilter(e.target.value)}>
+                          <option value="all">Everyone</option>
+                          {(review.attendance ?? []).map((p) => <option key={p.id} value={p.id}>{p.displayName}</option>)}
+                        </select>
+                        <button type="button" onClick={() => setReviewTypeFilter('incident.created')} style={{ ...baseButtonStyle, minHeight: 32, padding: '0 8px', fontSize: 11, background: '#334155' }}>Started</button>
+                        <button type="button" onClick={() => setReviewTypeFilter('map.report_added')} style={{ ...baseButtonStyle, minHeight: 32, padding: '0 8px', fontSize: 11, background: '#334155' }}>Hazards</button>
+                        <button type="button" onClick={() => setReviewTypeFilter('communication.instruction_sent')} style={{ ...baseButtonStyle, minHeight: 32, padding: '0 8px', fontSize: 11, background: '#334155' }}>Instructions</button>
+                        <button type="button" onClick={() => setReviewTypeFilter('incident.closed')} style={{ ...baseButtonStyle, minHeight: 32, padding: '0 8px', fontSize: 11, background: '#334155' }}>Closed</button>
+                      </div>
+                      <ul style={{ listStyle: 'none', padding: 0, margin: '8px 0 0' }}>
+                        {filtered.map((ev) => (
+                          <li key={ev.id} style={{ padding: '4px 0', borderBottom: `1px solid ${TOKENS.border}` }}>
+                            {formatTimelineEvent(ev, review.attendance)} · {ev.occurredAt}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })()}
               </div>
             )}
           </section>
 
-          {/* Right Column: Drone, Send Message, Timeline */}
+          {/* Right Column: Needs Attention, Drone, Drone Requests, Send Message, Timeline */}
           <section style={panelStyle}>
+            {incident.status === 'active' && (() => {
+              const attention = computeNeedsAttention({
+                instructions,
+                participants,
+                connectedIds,
+                droneTelemetry: Object.fromEntries(
+                  Object.entries(dronePositions).map(([id, d]) => [id, { battery: d?.battery ?? null }]),
+                ),
+                nowMs,
+              });
+              if (attention.length === 0) return null;
+              return (
+                <div style={{ background: '#451a03', border: '1px solid #f59e0b', borderRadius: 8, padding: 10, marginBottom: 10, fontSize: 12 }}>
+                  <strong style={{ color: '#fde68a' }}>Needs attention ({attention.length})</strong>
+                  {attention.map((a, i) => (
+                    <div key={`${a.kind}-${i}`} style={{ marginTop: 4 }}>
+                      <strong>{a.label}</strong> — <span style={{ color: '#fde68a' }}>{a.detail}</span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+            {incident.status === 'active' && droneRequests.length > 0 && (
+              <div style={{ background: TOKENS.surfaceAlt, border: `1px solid ${TOKENS.border}`, borderRadius: 8, padding: 10, marginBottom: 10, fontSize: 12 }}>
+                <strong>Drone requests ({droneRequests.length})</strong>
+                {droneRequests.map((req) => (
+                  <div key={req.id} style={{ marginTop: 6, paddingTop: 6, borderTop: `1px solid ${TOKENS.border}` }}>
+                    <div><strong>{req.requesterName}</strong>: {req.note || 'Inspect location'} ({req.status})</div>
+                    <div style={{ display: 'flex', gap: 4, marginTop: 4 }}>
+                      {['seen', 'watching', 'done'].map((st) => (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => handleUpdateDroneRequest(req.id, st, Object.keys(dronePositions)[0] ?? 'drone-1')}
+                          style={{ ...baseButtonStyle, minHeight: 30, padding: '0 8px', fontSize: 11, background: req.status === st ? '#16a34a' : '#334155', textTransform: 'capitalize' }}
+                        >
+                          {st}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             {incident.status === 'active' && (
               <DronePanel
                 incidentId={incident.id}

@@ -29,18 +29,35 @@ export function attachIncidentSocket(io, getService) {
     }
   });
 
+  const emitPresence = (incidentId) => {
+    nsp.to(`incident:${incidentId}`).emit('incident:presence', {
+      incidentId,
+      connectedIds: getConnectedParticipantIds(incidentId),
+    });
+  };
+
+  const getConnectedParticipantIds = (incidentId) => {
+    const ids = new Set();
+    for (const s of nsp.sockets.values()) {
+      if (s.connected && s.data.incidentId === incidentId) ids.add(s.data.participantId);
+    }
+    return Array.from(ids);
+  };
+
   nsp.on('connection', (socket) => {
     const { incidentId, participantId, role } = socket.data;
     const isReconnect = seenParticipants.has(participantId);
     seenParticipants.add(participantId);
     socket.join(`incident:${incidentId}`);
     socket.join(`participant:${participantId}`);
+    emitPresence(incidentId);
     for (const listener of connectListeners) {
       Promise.resolve(listener({ incidentId, participantId, role, isReconnect })).catch((err) => {
         console.error('[incidents/socket] onConnect listener error', err);
       });
     }
     socket.on('disconnect', () => {
+      emitPresence(incidentId);
       if (voluntarilyLeft.has(participantId)) return;
       for (const listener of disconnectListeners) {
         Promise.resolve(listener({ incidentId, participantId, role })).catch((err) => {
@@ -51,6 +68,7 @@ export function attachIncidentSocket(io, getService) {
   });
 
   return {
+    getConnectedParticipantIds,
     /**
      * Broadcasts an event to every authenticated member in an incident room.
      * @param {string} incidentId
