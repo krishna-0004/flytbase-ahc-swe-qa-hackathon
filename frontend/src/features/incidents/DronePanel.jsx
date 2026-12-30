@@ -237,6 +237,7 @@ export function DronePanel({ incidentId, sessionToken, socket, socketConnected }
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <strong style={{ fontSize: 14 }}>Drone Feed</strong>
         <select
+          aria-label="Select drone"
           value={selectedId}
           onChange={(e) => setSelectedId(e.target.value)}
           style={{

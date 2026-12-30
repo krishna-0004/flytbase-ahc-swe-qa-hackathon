@@ -402,7 +402,7 @@ export function OperatorPage() {
           <span style={{ fontSize: 13, color: incident.status === 'active' ? TOKENS.successText : '#fca5a5', fontWeight: 700 }}>
             {incident.status}
           </span>
-          <StatusPill state={socketConnected ? 'Live' : 'Disconnected'} />
+          <StatusPill state={incident.status !== 'active' ? 'Closed' : socketConnected ? 'Live' : 'Disconnected'} />
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {incident.status === 'active' && (
@@ -463,10 +463,11 @@ export function OperatorPage() {
           <section style={panelStyle}>
             {incident.status === 'active' && (
               <div style={{ marginBottom: 14 }}>
-                <label style={{ display: 'block', fontSize: 12, color: TOKENS.textMuted, marginBottom: 4 }}>
+                <label htmlFor="guest-invite-link" style={{ display: 'block', fontSize: 12, color: TOKENS.textMuted, marginBottom: 4 }}>
                   Guest invite link
                 </label>
                 <input
+                  id="guest-invite-link"
                   className="inc-focus"
                   style={{ ...baseInputStyle, fontSize: 12 }}
                   readOnly
@@ -499,7 +500,13 @@ export function OperatorPage() {
                     </div>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 12, color: TOKENS.textMuted }}>
                       <span>
-                        {p.leftAt ? 'Left' : connectedIds.includes(p.id) ? '● Connected' : '✕ Disconnected'}
+                        {incident.status !== 'active'
+                          ? 'Closed'
+                          : p.leftAt
+                            ? 'Left'
+                            : connectedIds.includes(p.id)
+                              ? '● Connected'
+                              : '✕ Disconnected'}
                       </span>
                       {ackStatus && (
                         <span style={{ color: ackStatus === 'acknowledged' ? TOKENS.successText : ackStatus === 'delivered' ? '#7dd3fc' : TOKENS.warningText }}>
@@ -569,11 +576,11 @@ export function OperatorPage() {
                       <h4 style={{ margin: '0 0 8px' }}>Closed Incident Review (Read-Only)</h4>
                       <div>Attendance: {review.attendance?.length ?? 0} · Reports: {review.reports?.length ?? 0} · Instructions: {review.instructions?.length ?? 0} · Telemetry: {review.telemetrySamples?.length ?? 0}</div>
                       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', margin: '8px 0' }}>
-                        <select style={{ ...baseInputStyle, width: 'auto', minHeight: 36, fontSize: 12 }} value={reviewTypeFilter} onChange={(e) => setReviewTypeFilter(e.target.value)}>
+                        <select aria-label="Filter by event type" style={{ ...baseInputStyle, width: 'auto', minHeight: 36, fontSize: 12 }} value={reviewTypeFilter} onChange={(e) => setReviewTypeFilter(e.target.value)}>
                           <option value="all">All types</option>
                           {evTypes.map((t) => <option key={t} value={t}>{t}</option>)}
                         </select>
-                        <select style={{ ...baseInputStyle, width: 'auto', minHeight: 36, fontSize: 12 }} value={reviewPersonFilter} onChange={(e) => setReviewPersonFilter(e.target.value)}>
+                        <select aria-label="Filter by person" style={{ ...baseInputStyle, width: 'auto', minHeight: 36, fontSize: 12 }} value={reviewPersonFilter} onChange={(e) => setReviewPersonFilter(e.target.value)}>
                           <option value="all">Everyone</option>
                           {(review.attendance ?? []).map((p) => <option key={p.id} value={p.id}>{p.displayName}</option>)}
                         </select>
@@ -656,17 +663,17 @@ export function OperatorPage() {
                 <h3 style={{ margin: '10px 0 6px', fontSize: 15 }}>Emergency Instruction</h3>
                 <form onSubmit={handleSendInstruction} style={{ marginBottom: 12 }}>
                   <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
-                    <select className="inc-focus" style={{ ...baseInputStyle, flex: 1 }} value={msgPriority} onChange={(e) => setMsgPriority(e.target.value)}>
+                    <select aria-label="Message priority" className="inc-focus" style={{ ...baseInputStyle, flex: 1 }} value={msgPriority} onChange={(e) => setMsgPriority(e.target.value)}>
                       <option value="emergency">Emergency</option>
                       <option value="normal">Normal</option>
                     </select>
-                    <select className="inc-focus" style={{ ...baseInputStyle, flex: 1 }} value={audienceType} onChange={(e) => setAudienceType(e.target.value)}>
+                    <select aria-label="Message audience" className="inc-focus" style={{ ...baseInputStyle, flex: 1 }} value={audienceType} onChange={(e) => setAudienceType(e.target.value)}>
                       <option value="all">Everyone</option>
                       <option value="team">Team</option>
                       <option value="person">Person</option>
                     </select>
                     {audienceType === 'team' && (
-                      <select className="inc-focus" style={{ ...baseInputStyle, flex: 1 }} value={audienceTarget} onChange={(e) => setAudienceTarget(e.target.value)}>
+                      <select aria-label="Target team" className="inc-focus" style={{ ...baseInputStyle, flex: 1 }} value={audienceTarget} onChange={(e) => setAudienceTarget(e.target.value)}>
                         <option value="Fire">Fire</option>
                         <option value="Medical">Medical</option>
                         <option value="Police">Police</option>
@@ -674,7 +681,7 @@ export function OperatorPage() {
                       </select>
                     )}
                     {audienceType === 'person' && (
-                      <select className="inc-focus" style={{ ...baseInputStyle, flex: 1 }} value={audienceTarget} onChange={(e) => setAudienceTarget(e.target.value)}>
+                      <select aria-label="Target person" className="inc-focus" style={{ ...baseInputStyle, flex: 1 }} value={audienceTarget} onChange={(e) => setAudienceTarget(e.target.value)}>
                         {participants.map((p) => (
                           <option key={p.id} value={p.id}>{p.displayName}</option>
                         ))}
@@ -682,6 +689,7 @@ export function OperatorPage() {
                     )}
                   </div>
                   <input
+                    aria-label="Instruction message"
                     className="inc-focus"
                     style={{ ...baseInputStyle, marginBottom: 8 }}
                     value={instructionBody}
@@ -689,7 +697,7 @@ export function OperatorPage() {
                     placeholder="e.g. Clear north gate immediately"
                     required
                   />
-                  <button className="inc-focus" style={{ ...baseButtonStyle, width: '100%', background: '#ea580c' }} type="submit" disabled={busy}>
+                  <button className="inc-focus" style={{ ...baseButtonStyle, width: '100%', background: '#c2410c' }} type="submit" disabled={busy}>
                     Send to everyone
                   </button>
                 </form>
@@ -719,7 +727,11 @@ export function OperatorPage() {
             )}
 
             <h3 style={{ margin: '12px 0 6px', fontSize: 15 }}>Timeline ({timeline.length})</h3>
-            <ul style={{ listStyle: 'none', padding: 0, margin: 0, fontSize: 13, maxHeight: 240, overflowY: 'auto' }}>
+            <ul
+              tabIndex={0}
+              aria-label="Incident timeline"
+              style={{ listStyle: 'none', padding: 0, margin: 0, fontSize: 13, maxHeight: 240, overflowY: 'auto' }}
+            >
               {timeline.map((ev) => (
                 <li key={ev.id} style={{ padding: '6px 0', borderBottom: `1px solid ${TOKENS.border}` }}>
                   <div>{formatTimelineEvent(ev, participants)}</div>

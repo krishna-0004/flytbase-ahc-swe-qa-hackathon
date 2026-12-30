@@ -19,6 +19,7 @@ import { BottomTabs } from './BottomTabs';
 import { formatTimelineEvent } from './formatters';
 import { buildCatchUpSummary } from './attention';
 import { FOCUS_RING_CSS, TOKENS, baseButtonStyle, baseInputStyle } from './tokens';
+import { clearGuestSession, loadGuestSession, saveGuestSession } from './sessionStorage';
 
 function makeRequestId() {
   return typeof crypto !== 'undefined' && crypto.randomUUID
@@ -71,6 +72,35 @@ export function JoinPage() {
         setInviteInfo(json);
       })
       .catch((err) => setError(err.message));
+
+    // Attempt to restore a previously stored guest session after validating server-side.
+    const saved = loadGuestSession(token);
+    if (!saved) return;
+    fetch(`${config.apiUrl}/api/incidents/${saved.incident.id}/recovery`, {
+      headers: { authorization: `Bearer ${saved.sessionToken}` },
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          clearGuestSession(token);
+          return;
+        }
+        const data = await res.json();
+        setJoined(saved);
+        if (Array.isArray(data.participants)) setParticipants(data.participants);
+        setReports(data.reports ?? []);
+        if (Array.isArray(data.shapes)) setShapes(data.shapes);
+        if (Array.isArray(data.locations)) {
+          setParticipantLocations((prev) => {
+            let next = prev;
+            for (const loc of data.locations) next = mergeLocationIfNewer(next, loc);
+            return next;
+          });
+        }
+        if (Array.isArray(data.droneRequests)) setDroneRequests(data.droneRequests);
+        setInstructions(data.instructions ?? []);
+        setTimeline(data.timeline ?? []);
+      })
+      .catch(() => undefined);
   }, [token]);
 
   async function loadRecovery(incidentId, sessionToken) {
@@ -174,10 +204,16 @@ export function JoinPage() {
         ),
       );
     });
-    socket.on('incident:closed', () => setClosed(true));
+    socket.on('incident:closed', () => {
+      clearGuestSession(token);
+      setClosed(true);
+    });
     socket.on('disconnect', (reason) => {
       setSocketConnected(false);
-      if (reason === 'io server disconnect') setClosed(true);
+      if (reason === 'io server disconnect') {
+        clearGuestSession(token);
+        setClosed(true);
+      }
     });
     return () => {
       setSocketConnected(false);
@@ -203,6 +239,7 @@ export function JoinPage() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? `join failed (${res.status})`);
+      saveGuestSession(token, json);
       setJoined(json);
     } catch (err) {
       setError(err.message);
@@ -249,6 +286,7 @@ export function JoinPage() {
         const json = await res.json().catch(() => ({}));
         throw new Error(json.error ?? `leave failed (${res.status})`);
       }
+      clearGuestSession(token);
       setClosed(true);
     } catch (err) {
       setError(err.message);

@@ -5,6 +5,7 @@ const STATE_STYLE = {
   Delayed: { icon: '◐', color: '#fde68a', bg: 'rgba(245, 158, 11, 0.18)' },
   Stale: { icon: '◌', color: '#fdba74', bg: 'rgba(249, 115, 22, 0.18)' },
   Disconnected: { icon: '✕', color: '#fca5a5', bg: 'rgba(220, 38, 38, 0.2)' },
+  Closed: { icon: '■', color: '#cbd5e1', bg: 'rgba(100, 116, 139, 0.25)' },
   Unavailable: { icon: '○', color: '#cbd5e1', bg: 'rgba(148, 163, 184, 0.16)' },
 };
 

@@ -19,7 +19,7 @@ export const btnStyle = {
   padding: '10px 14px',
   borderRadius: 8,
   border: 'none',
-  background: '#3b82f6',
+  background: '#2563eb',
   color: '#fff',
   fontWeight: 600,
   cursor: 'pointer',
@@ -181,8 +181,9 @@ export function ReportForm({ incidentId, sessionToken, onError, referencePoint =
 
   return (
     <form onSubmit={handleSubmit} style={{ marginBottom: 14 }}>
-      <label style={{ display: 'block', fontSize: 13, color: TOKENS.textMuted, marginBottom: 4 }}>Label</label>
+      <label htmlFor="report-label" style={{ display: 'block', fontSize: 13, color: TOKENS.textMuted, marginBottom: 4 }}>Label</label>
       <input
+        id="report-label"
         className="inc-focus"
         style={{ ...inputStyle, minHeight: TOKENS.tapMin }}
         value={label}
@@ -192,6 +193,7 @@ export function ReportForm({ incidentId, sessionToken, onError, referencePoint =
       />
       <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
         <select
+          aria-label="Report status"
           className="inc-focus"
           style={{ ...inputStyle, marginBottom: 0, flex: 1, minHeight: TOKENS.tapMin }}
           value={status}

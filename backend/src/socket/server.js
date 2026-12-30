@@ -2,7 +2,11 @@ import { Server } from 'socket.io';
 import { CLIENT_EVENTS, SIM_EVENTS } from '@cockpit/protocol';
 export function attachSocket(httpServer, deps) {
     const origin = deps.corsOrigin.includes('*') ? '*' : deps.corsOrigin;
-    const io = new Server(httpServer, { cors: { origin } });
+    const io = new Server(httpServer, {
+        cors: { origin },
+        pingInterval: 3000,
+        pingTimeout: 4000,
+    });
     const faults = () => deps.faults?.();
     const publish = (msg) => {
         const f = faults();
