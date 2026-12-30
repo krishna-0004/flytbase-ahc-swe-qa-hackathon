@@ -15,6 +15,13 @@
       "when": 1735558000000,
       "tag": "0001_m2_m4",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1735559000000,
+      "tag": "0002_location_history",
+      "breakpoints": true
     }
   ]
 }

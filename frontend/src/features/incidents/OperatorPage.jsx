@@ -1,8 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { config } from '../../config';
-import { ReportForm, btnStyle, formatAge, inputStyle, upsertById } from './shared';
+import {
+  LocationShareControl,
+  ReportForm,
+  btnStyle,
+  formatAge,
+  inputStyle,
+  mergeDronePositionIfNewer,
+  mergeLocationIfNewer,
+  upsertById,
+} from './shared';
 import { DronePanel } from './DronePanel';
+import { SharedIncidentMap } from './SharedIncidentMap';
 
 const pageStyle = {
   minHeight: '100vh',
@@ -33,6 +43,8 @@ export function OperatorPage() {
   const [inviteToken, setInviteToken] = useState('');
   const [participants, setParticipants] = useState([]);
   const [reports, setReports] = useState([]);
+  const [dronePositions, setDronePositions] = useState({});
+  const [participantLocations, setParticipantLocations] = useState({});
   const [instructions, setInstructions] = useState([]);
   const [timeline, setTimeline] = useState([]);
   const [instructionBody, setInstructionBody] = useState('');
@@ -60,6 +72,13 @@ export function OperatorPage() {
       setParticipants(data.participants ?? []);
     }
     setReports(data.reports ?? []);
+    if (Array.isArray(data.locations)) {
+      setParticipantLocations((prev) => {
+        let next = prev;
+        for (const loc of data.locations) next = mergeLocationIfNewer(next, loc);
+        return next;
+      });
+    }
     setInstructions(data.instructions ?? []);
     setTimeline(data.timeline ?? []);
   }
@@ -81,6 +100,16 @@ export function OperatorPage() {
         rosterVersionRef.current += 1;
         setParticipants(msg.participants);
       }
+    });
+    socket.on('incident:telemetry', (msg) => {
+      if (msg?.attribute === 'global_position' && msg.deviceId) {
+        setDronePositions((prev) =>
+          mergeDronePositionIfNewer(prev, msg.deviceId, msg.payload, msg.receivedAt ?? Date.now()),
+        );
+      }
+    });
+    socket.on('incident:location', (loc) => {
+      setParticipantLocations((prev) => mergeLocationIfNewer(prev, loc));
     });
     socket.on('incident:report', (report) => {
       setReports((prev) => upsertById(prev, report));
@@ -233,12 +262,22 @@ export function OperatorPage() {
 
             <h3 style={{ margin: '12px 0 6px', fontSize: 16 }}>Roster ({participants.length})</h3>
             {incident.status === 'active' && (
-              <DronePanel
-                incidentId={incident.id}
-                sessionToken={sessionToken}
-                socket={socketObj}
-                socketConnected={socketConnected}
-              />
+              <>
+                <SharedIncidentMap
+                  dronePositions={dronePositions}
+                  reports={reports}
+                  participantLocations={participantLocations}
+                  socketConnected={socketConnected}
+                  height={260}
+                />
+                <LocationShareControl incidentId={incident.id} sessionToken={sessionToken} onError={setError} />
+                <DronePanel
+                  incidentId={incident.id}
+                  sessionToken={sessionToken}
+                  socket={socketObj}
+                  socketConnected={socketConnected}
+                />
+              </>
             )}
             <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 14px' }}>
               {participants.map((p) => (

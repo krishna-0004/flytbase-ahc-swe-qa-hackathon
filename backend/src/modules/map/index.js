@@ -21,5 +21,6 @@ export function register(deps) {
   });
 
   deps.incidentRuntime.listReports = (incidentId) => service.listReports(incidentId);
+  deps.incidentRuntime.listLatestLocations = (incidentId) => service.listLatestLocations(incidentId);
   deps.app.use('/api', createMapRouter(service, deps.incidentRuntime));
 }

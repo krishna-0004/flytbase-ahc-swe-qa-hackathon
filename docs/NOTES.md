@@ -35,3 +35,9 @@
 - Cause: **Product bug** in `frontend/src/features/incidents/OperatorPage.jsx` — `loadRecovery()` (`GET /api/incidents/:id/recovery`) fired on socket `connect` and blindly called `setParticipants(data.participants ?? [])`, overwriting a newer live `incident:roster` event that arrived while the HTTP request was still in flight.
 - Fix: Added `rosterVersionRef` incremented on every live `incident:roster` event; `loadRecovery()` skips `setParticipants` if `rosterVersionRef.current` changed during the fetch. Added regression test in `testing/tests/l1.spec.js` delaying the initial recovery response by 800ms.
 - Verified: L1 + regression passed **40/40** (20/20 each); full Playwright suite ×3 passed **12/12** in headed Chrome.
+
+## M2 — Shared Cesium incident map
+- Decision: added `0002_location_history.sql` (`location_history`), `POST /api/incidents/:id/location` & `GET /api/incidents/:id/locations` (recording `map.location_updated` in `incident_events` with matching `sequence`), and included `locations` in `GET /api/incidents/:id/recovery`.
+- Decision: built `SharedIncidentMap.jsx` reusing Cesium with `EllipsoidTerrainProvider` (flat terrain), rendering drones (from `/incidents` relay + freshness), point reports, and participant locations with tap-to-inspect popup (`label`, `lat/lng`, `age`) and read-only `window.__mapState()` built from live Cesium entities.
+- Decision: added monotonic merge guards (`mergeLocationIfNewer`, `mergeDronePositionIfNewer`) so older data never replaces newer. Denied GPS shows `"location unknown"`.
+- Verified: `npm test` 40/40, `npm run test:db -w backend` 6/6, `npm run build -w frontend`, Docker rebuild, and Playwright suite **4/4 passed** (L1, L1 regression, L2, L3 with live Cesium map on both `/operator` and `/join`).

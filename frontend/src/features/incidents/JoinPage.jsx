@@ -2,8 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import { config } from '../../config';
-import { ReportForm, btnStyle, formatAge, inputStyle, upsertById } from './shared';
+import {
+  LocationShareControl,
+  ReportForm,
+  btnStyle,
+  formatAge,
+  inputStyle,
+  mergeDronePositionIfNewer,
+  mergeLocationIfNewer,
+  upsertById,
+} from './shared';
 import { DronePanel } from './DronePanel';
+import { SharedIncidentMap } from './SharedIncidentMap';
 
 const pageStyle = {
   minHeight: '100vh',
@@ -37,6 +47,8 @@ export function JoinPage() {
   const [displayName, setDisplayName] = useState('');
   const [joined, setJoined] = useState(null);
   const [reports, setReports] = useState([]);
+  const [dronePositions, setDronePositions] = useState({});
+  const [participantLocations, setParticipantLocations] = useState({});
   const [instructions, setInstructions] = useState([]);
   const [timeline, setTimeline] = useState([]);
   const [closed, setClosed] = useState(false);
@@ -70,6 +82,13 @@ export function JoinPage() {
     if (!res.ok) return;
     const data = await res.json();
     setReports(data.reports ?? []);
+    if (Array.isArray(data.locations)) {
+      setParticipantLocations((prev) => {
+        let next = prev;
+        for (const loc of data.locations) next = mergeLocationIfNewer(next, loc);
+        return next;
+      });
+    }
     setInstructions(data.instructions ?? []);
     setTimeline(data.timeline ?? []);
   }
@@ -84,6 +103,16 @@ export function JoinPage() {
     socket.on('connect', () => {
       setSocketConnected(true);
       void loadRecovery(joined.incident.id, joined.sessionToken);
+    });
+    socket.on('incident:telemetry', (msg) => {
+      if (msg?.attribute === 'global_position' && msg.deviceId) {
+        setDronePositions((prev) =>
+          mergeDronePositionIfNewer(prev, msg.deviceId, msg.payload, msg.receivedAt ?? Date.now()),
+        );
+      }
+    });
+    socket.on('incident:location', (loc) => {
+      setParticipantLocations((prev) => mergeLocationIfNewer(prev, loc));
     });
     socket.on('incident:report', (report) => {
       setReports((prev) => upsertById(prev, report));
@@ -225,6 +254,14 @@ export function JoinPage() {
               <strong>{joined.incident?.name}</strong> · Joined as <strong>{joined.participant?.displayName}</strong>
             </p>
 
+            <SharedIncidentMap
+              dronePositions={dronePositions}
+              reports={reports}
+              participantLocations={participantLocations}
+              socketConnected={socketConnected}
+              height={220}
+            />
+            <LocationShareControl incidentId={joined.incident.id} sessionToken={joined.sessionToken} onError={setError} />
             <DronePanel
               incidentId={joined.incident.id}
               sessionToken={joined.sessionToken}

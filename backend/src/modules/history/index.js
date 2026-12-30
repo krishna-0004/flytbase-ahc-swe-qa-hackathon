@@ -20,9 +20,10 @@ export function register(deps) {
       return res.status(403).json({ error: 'forbidden' });
     }
 
-    const [participants, reports, instructions, timeline] = await Promise.all([
+    const [participants, reports, locations, instructions, timeline] = await Promise.all([
       deps.incidentRuntime.listParticipants(req.params.id),
       deps.incidentRuntime.listReports ? deps.incidentRuntime.listReports(req.params.id) : [],
+      deps.incidentRuntime.listLatestLocations ? deps.incidentRuntime.listLatestLocations(req.params.id) : [],
       deps.incidentRuntime.listInstructionsForParticipant
         ? deps.incidentRuntime.listInstructionsForParticipant(req.params.id, auth.participant)
         : [],
@@ -33,6 +34,7 @@ export function register(deps) {
       incident: auth.incident,
       participants,
       reports,
+      locations,
       instructions,
       timeline,
     });

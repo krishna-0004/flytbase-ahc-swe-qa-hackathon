@@ -1,5 +1,5 @@
-import { asc, eq } from 'drizzle-orm';
-import { incidents, mapAnnotations, participants } from '../../db/schema.js';
+import { asc, desc, eq } from 'drizzle-orm';
+import { incidents, locationHistory, mapAnnotations, participants } from '../../db/schema.js';
 
 /**
  * SQL-only repository for M2 map point reports.
@@ -34,6 +34,38 @@ export function createMapRepository(db) {
         .innerJoin(participants, eq(participants.id, mapAnnotations.authorParticipantId))
         .where(eq(mapAnnotations.incidentId, incidentId))
         .orderBy(asc(mapAnnotations.createdAt), asc(mapAnnotations.id));
+    },
+
+    async insertLocation(tx, values) {
+      const [row] = await tx.insert(locationHistory).values(values).returning();
+      return row;
+    },
+
+    async listLatestLocations(incidentId) {
+      const rows = await db
+        .select({
+          id: locationHistory.id,
+          incidentId: locationHistory.incidentId,
+          participantId: locationHistory.participantId,
+          displayName: participants.displayName,
+          latitude: locationHistory.latitude,
+          longitude: locationHistory.longitude,
+          source: locationHistory.source,
+          capturedAt: locationHistory.capturedAt,
+          sequence: locationHistory.sequence,
+        })
+        .from(locationHistory)
+        .innerJoin(participants, eq(participants.id, locationHistory.participantId))
+        .where(eq(locationHistory.incidentId, incidentId))
+        .orderBy(desc(locationHistory.capturedAt), desc(locationHistory.sequence));
+
+      const latestByParticipant = new Map();
+      for (const r of rows) {
+        if (!latestByParticipant.has(r.participantId)) {
+          latestByParticipant.set(r.participantId, r);
+        }
+      }
+      return Array.from(latestByParticipant.values());
     },
   };
 }

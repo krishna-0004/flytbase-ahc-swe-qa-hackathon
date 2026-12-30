@@ -265,3 +265,30 @@ export const messageReceipts = pgTable(
     }),
   ],
 );
+
+/**
+ * M2: participant location updates linked to incident event sequence.
+ */
+export const locationHistory = pgTable(
+  'location_history',
+  {
+    id: text('id').primaryKey(),
+    incidentId: text('incident_id')
+      .notNull()
+      .references(() => incidents.id, { onDelete: 'cascade' }),
+    participantId: text('participant_id').notNull(),
+    latitude: doublePrecision('latitude').notNull(),
+    longitude: doublePrecision('longitude').notNull(),
+    source: text('source').notNull().default('gps'),
+    capturedAt: timestamp('captured_at', { withTimezone: true }).notNull(),
+    sequence: integer('sequence').notNull(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.incidentId, t.participantId],
+      foreignColumns: [participants.incidentId, participants.id],
+      name: 'location_history_part_scope_fk',
+    }),
+    index('location_history_incident_part_time_idx').on(t.incidentId, t.participantId, t.capturedAt),
+  ],
+);

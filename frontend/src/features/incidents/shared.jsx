@@ -51,6 +51,47 @@ export function upsertById(list, item) {
 }
 
 /**
+ * Monotonically merges a participant location update so older data never replaces newer.
+ * @param {Record<string, any>} mapByParticipant
+ * @param {any} incoming
+ */
+export function mergeLocationIfNewer(mapByParticipant, incoming) {
+  if (!incoming?.participantId) return mapByParticipant;
+  const prev = mapByParticipant[incoming.participantId];
+  if (prev) {
+    const prevTime = Date.parse(prev.capturedAt);
+    const nextTime = Date.parse(incoming.capturedAt);
+    if (nextTime < prevTime) return mapByParticipant;
+    if (nextTime === prevTime && (incoming.sequence ?? 0) < (prev.sequence ?? 0)) {
+      return mapByParticipant;
+    }
+  }
+  return { ...mapByParticipant, [incoming.participantId]: incoming };
+}
+
+/**
+ * Monotonically merges a drone global_position update by source timestamp.
+ * @param {Record<string, any>} mapByDrone
+ * @param {string} deviceId
+ * @param {any} payload
+ * @param {number} receivedAt
+ */
+export function mergeDronePositionIfNewer(mapByDrone, deviceId, payload, receivedAt) {
+  const prev = mapByDrone[deviceId];
+  const nextTs = payload?.timestamp ?? receivedAt;
+  if (prev && nextTs < (prev.timestamp ?? 0)) return mapByDrone;
+  return {
+    ...mapByDrone,
+    [deviceId]: {
+      deviceId,
+      payload,
+      timestamp: nextTs,
+      receivedAt,
+    },
+  };
+}
+
+/**
  * Reusable point report form (supports device GPS or typed lat/lng).
  */
 export function ReportForm({ incidentId, sessionToken, onError }) {
@@ -146,5 +187,91 @@ export function ReportForm({ incidentId, sessionToken, onError }) {
         {busy ? 'Sending…' : 'Add report'}
       </button>
     </form>
+  );
+}
+
+/**
+ * Compact participant location sharing control (GPS or typed lat/lng; denied => "location unknown").
+ */
+export function LocationShareControl({ incidentId, sessionToken, onError }) {
+  const [lat, setLat] = useState('');
+  const [lng, setLng] = useState('');
+  const [statusText, setStatusText] = useState('location unknown');
+  const [busy, setBusy] = useState(false);
+
+  async function submitLocation(latitude, longitude, source) {
+    setBusy(true);
+    onError?.('');
+    try {
+      const res = await fetch(`${config.apiUrl}/api/incidents/${incidentId}/location`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({ latitude, longitude, source }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? `location failed (${res.status})`);
+      setStatusText(`Shared (${latitude.toFixed(4)}, ${longitude.toFixed(4)})`);
+    } catch (err) {
+      onError?.(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleGps() {
+    if (!navigator.geolocation) {
+      setStatusText('location unknown');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const la = Number(pos.coords.latitude.toFixed(6));
+        const ln = Number(pos.coords.longitude.toFixed(6));
+        setLat(String(la));
+        setLng(String(ln));
+        void submitLocation(la, ln, 'gps');
+      },
+      () => {
+        setStatusText('location unknown');
+      },
+    );
+  }
+
+  function handleTyped(e) {
+    e.preventDefault();
+    const la = Number(lat);
+    const ln = Number(lng);
+    if (!Number.isFinite(la) || !Number.isFinite(ln)) {
+      setStatusText('location unknown');
+      onError?.('Enter valid numeric latitude and longitude.');
+      return;
+    }
+    void submitLocation(la, ln, 'typed');
+  }
+
+  return (
+    <div style={{ background: '#0f172a', borderRadius: 8, padding: 10, marginBottom: 12 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+        <span style={{ fontSize: 13, fontWeight: 600 }}>My Location</span>
+        <span style={{ fontSize: 12, color: statusText === 'location unknown' ? '#94a3b8' : '#4ade80' }}>
+          {statusText}
+        </span>
+      </div>
+      <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+        <button type="button" style={{ ...btnStyle, background: '#475569', fontSize: 12, padding: '6px 10px' }} onClick={handleGps} disabled={busy}>
+          Share GPS
+        </button>
+      </div>
+      <form onSubmit={handleTyped} style={{ display: 'flex', gap: 6 }}>
+        <input style={{ ...inputStyle, marginBottom: 0, fontSize: 13, padding: '6px 8px' }} value={lat} onChange={(e) => setLat(e.target.value)} placeholder="Lat" />
+        <input style={{ ...inputStyle, marginBottom: 0, fontSize: 13, padding: '6px 8px' }} value={lng} onChange={(e) => setLng(e.target.value)} placeholder="Lng" />
+        <button type="submit" style={{ ...btnStyle, fontSize: 12, padding: '6px 10px' }} disabled={busy}>
+          Set
+        </button>
+      </form>
+    </div>
   );
 }

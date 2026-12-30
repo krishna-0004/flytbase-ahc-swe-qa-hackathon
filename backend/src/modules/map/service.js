@@ -73,5 +73,56 @@ export function createMapService({ repo, withTransaction, eventWriter, clock, em
     listReports(incidentId) {
       return repo.listReports(incidentId);
     },
+
+    /**
+     * Records a participant location change in `location_history` and `incident_events`.
+     * @param {{ incidentId: string, participant: any, latitude: number, longitude: number, source: 'gps' | 'typed', capturedAt?: string }} input
+     */
+    async shareLocation({ incidentId, participant, latitude, longitude, source, capturedAt }) {
+      const now = new Date(clock());
+      const capturedDate = capturedAt ? new Date(capturedAt) : now;
+      const locationId = `loc-${randomUUID()}`;
+
+      const row = await withTransaction(async (tx) => {
+        const incident = await repo.lockIncidentForUpdate(tx, incidentId);
+        if (!incident) throw new MapError(404, 'incident not found');
+        if (incident.status !== 'active') throw new MapError(410, 'incident is closed');
+
+        const event = await eventWriter.append(tx, {
+          incidentId,
+          actorId: participant.id,
+          actorSource: 'participant',
+          eventType: 'map.location_updated',
+          objectType: 'participant',
+          objectId: participant.id,
+          payload: { latitude, longitude, source },
+          occurredAt: capturedDate,
+        });
+
+        const inserted = await repo.insertLocation(tx, {
+          id: locationId,
+          incidentId,
+          participantId: participant.id,
+          latitude,
+          longitude,
+          source,
+          capturedAt: capturedDate,
+          sequence: event.sequence,
+        });
+
+        return { ...inserted, displayName: participant.displayName };
+      });
+
+      emitToIncident?.(incidentId, 'incident:location', row);
+      return row;
+    },
+
+    /**
+     * Returns the latest location per participant for an incident.
+     * @param {string} incidentId
+     */
+    listLatestLocations(incidentId) {
+      return repo.listLatestLocations(incidentId);
+    },
   };
 }
