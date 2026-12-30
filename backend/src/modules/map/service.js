@@ -124,5 +124,118 @@ export function createMapService({ repo, withTransaction, eventWriter, clock, em
     listLatestLocations(incidentId) {
       return repo.listLatestLocations(incidentId);
     },
+
+    /**
+     * Creates a labelled line, area, or incident boundary (owner only) at version 1.
+     * @param {{ incidentId: string, participant: any, kind: 'line' | 'area' | 'boundary', label: string, coordinates: Array<{ lat: number, lng: number }> }} input
+     */
+    async createShape({ incidentId, participant, kind, label, coordinates }) {
+      if (kind === 'boundary' && participant.assignedRole !== 'owner') {
+        throw new MapError(403, 'only the incident owner can set the boundary');
+      }
+      const now = new Date(clock());
+      const shapeId = `shp-${randomUUID()}`;
+
+      const row = await withTransaction(async (tx) => {
+        const incident = await repo.lockIncidentForUpdate(tx, incidentId);
+        if (!incident) throw new MapError(404, 'incident not found');
+        if (incident.status !== 'active') throw new MapError(410, 'incident is closed');
+
+        const inserted = await repo.insertShape(tx, {
+          id: shapeId,
+          incidentId,
+          kind,
+          label,
+          coordinates,
+          version: 1,
+          authorParticipantId: participant.id,
+          updatedAt: now,
+          active: true,
+        });
+
+        await eventWriter.append(tx, {
+          incidentId,
+          actorId: participant.id,
+          actorSource: 'participant',
+          eventType: 'map.shape_created',
+          objectType: 'map_shape',
+          objectId: shapeId,
+          payload: { kind, label, coordinates, version: 1 },
+          occurredAt: now,
+        });
+
+        return { ...inserted, authorName: participant.displayName };
+      });
+
+      emitToIncident?.(incidentId, 'incident:shape', row);
+      return row;
+    },
+
+    /**
+     * Updates a shape with optimistic version locking. Returns 409 on stale expectedVersion.
+     * @param {{ incidentId: string, shapeId: string, participant: any, expectedVersion: number, label?: string, coordinates?: Array<{ lat: number, lng: number }> }} input
+     */
+    async updateShape({ incidentId, shapeId, participant, expectedVersion, label, coordinates }) {
+      const now = new Date(clock());
+      const row = await withTransaction(async (tx) => {
+        const incident = await repo.lockIncidentForUpdate(tx, incidentId);
+        if (!incident) throw new MapError(404, 'incident not found');
+        if (incident.status !== 'active') throw new MapError(410, 'incident is closed');
+
+        const current = await repo.findShapeById(tx, incidentId, shapeId);
+        if (!current) throw new MapError(404, 'shape not found');
+        if (current.kind === 'boundary' && participant.assignedRole !== 'owner') {
+          throw new MapError(403, 'only the incident owner can edit the boundary');
+        }
+
+        const nextLabel = label ?? current.label;
+        const nextCoords = coordinates ?? current.coordinates;
+        const nextVersion = current.version + 1;
+
+        const updated = await repo.updateShapeIfVersion(tx, incidentId, shapeId, expectedVersion, {
+          label: nextLabel,
+          coordinates: nextCoords,
+          version: nextVersion,
+          authorParticipantId: participant.id,
+          updatedAt: now,
+        });
+
+        if (!updated) {
+          throw new MapError(409, `version conflict: expected ${expectedVersion}, current is ${current.version}`);
+        }
+
+        await eventWriter.append(tx, {
+          incidentId,
+          actorId: participant.id,
+          actorSource: 'participant',
+          eventType: 'map.shape_updated',
+          objectType: 'map_shape',
+          objectId: shapeId,
+          payload: {
+            kind: current.kind,
+            label: nextLabel,
+            coordinates: nextCoords,
+            version: nextVersion,
+            previousVersion: current.version,
+          },
+          occurredAt: now,
+        });
+
+        return { ...updated, authorName: participant.displayName };
+      });
+
+      emitToIncident?.(incidentId, 'incident:shape', row);
+      return row;
+    },
+
+    listShapes(incidentId) {
+      return repo.listShapes(incidentId);
+    },
+
+    async getShapeVersion(incidentId, shapeId, version) {
+      const snap = await repo.findShapeVersionFromEvents(incidentId, shapeId, version);
+      if (!snap) throw new MapError(404, 'shape version not found');
+      return snap;
+    },
   };
 }

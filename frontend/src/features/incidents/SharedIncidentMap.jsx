@@ -13,6 +13,12 @@ const REPORT_COLOR = {
   open: '#facc15',
 };
 
+const SHAPE_COLOR = {
+  line: '#38bdf8',
+  area: '#22c55e',
+  boundary: '#f97316',
+};
+
 function createImageryProvider(kind) {
   if (kind === 'osm') {
     return new Cesium.UrlTemplateImageryProvider({
@@ -27,24 +33,44 @@ function createImageryProvider(kind) {
   });
 }
 
+function shapeCenter(coords) {
+  if (!coords?.length) return null;
+  const lat = coords.reduce((s, c) => s + Number(c.lat), 0) / coords.length;
+  const lng = coords.reduce((s, c) => s + Number(c.lng), 0) / coords.length;
+  return { lat, lng };
+}
+
 /**
  * Shared M2 incident map reusing Cesium with flat ellipsoid terrain.
- * Renders drones (from `/incidents` relay), point reports, and participants sharing location.
+ * Renders drones, point reports, participant locations, and versioned shapes (line/area/boundary).
  * Exposes read-only `window.__mapState()` built directly from live Cesium entities.
  */
 export function SharedIncidentMap({
+  incidentId,
+  sessionToken,
+  isOwner = false,
   dronePositions = {},
   reports = [],
+  shapes = [],
   participantLocations = {},
   socketConnected = false,
   height = 240,
+  onError,
 }) {
   const containerRef = useRef(null);
   const viewerRef = useRef(null);
   const metaRef = useRef(new Map());
   const centeredRef = useRef(false);
+  const drawModeRef = useRef(null);
   const [selected, setSelected] = useState(null);
   const [nowMs, setNowMs] = useState(Date.now());
+  const [drawMode, setDrawMode] = useState(null);
+  const [drawPoints, setDrawPoints] = useState([]);
+  const [drawLabel, setDrawLabel] = useState('');
+
+  useEffect(() => {
+    drawModeRef.current = drawMode;
+  }, [drawMode]);
 
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 500);
@@ -72,6 +98,17 @@ export function SharedIncidentMap({
 
     const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
     handler.setInputAction((movement) => {
+      if (drawModeRef.current) {
+        const cartesian = viewer.camera.pickEllipsoid(movement.position, viewer.scene.globe.ellipsoid);
+        if (!cartesian) return;
+        const geo = Cesium.Cartographic.fromCartesian(cartesian);
+        const pt = {
+          lat: Number(Cesium.Math.toDegrees(geo.latitude).toFixed(6)),
+          lng: Number(Cesium.Math.toDegrees(geo.longitude).toFixed(6)),
+        };
+        setDrawPoints((prev) => [...prev, pt]);
+        return;
+      }
       const picked = viewer.scene.pick(movement.position);
       const id = picked?.id?.id;
       if (id && metaRef.current.has(id)) {
@@ -81,18 +118,40 @@ export function SharedIncidentMap({
       }
     }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
-    // Read-only test hook built strictly from live Cesium entities
+    // Read-only test hook built strictly from live Cesium entities (points + shapes)
     window.__mapState = () => {
       const now = Cesium.JulianDate.now();
       return viewer.entities.values
         .map((entity) => {
+          const meta = metaRef.current.get(entity.id);
+          if (!meta) return null;
+          if (entity.polyline || entity.polygon) {
+            const raw = entity.polyline
+              ? entity.polyline.positions?.getValue(now)
+              : entity.polygon.hierarchy?.getValue(now)?.positions;
+            const pts = (raw ?? []).map((c) => {
+              const g = Cesium.Cartographic.fromCartesian(c);
+              return {
+                lat: Number(Cesium.Math.toDegrees(g.latitude).toFixed(6)),
+                lng: Number(Cesium.Math.toDegrees(g.longitude).toFixed(6)),
+              };
+            });
+            const center = shapeCenter(pts);
+            return {
+              id: entity.id,
+              type: meta.type,
+              version: meta.version,
+              lat: center?.lat ?? meta.lat,
+              lng: center?.lng ?? meta.lng,
+              points: pts,
+            };
+          }
           const cart = entity.position?.getValue(now);
           if (!cart) return null;
           const geo = Cesium.Cartographic.fromCartesian(cart);
-          const meta = metaRef.current.get(entity.id);
           return {
             id: entity.id,
-            type: meta?.type ?? 'unknown',
+            type: meta.type,
             lat: Number(Cesium.Math.toDegrees(geo.latitude).toFixed(6)),
             lng: Number(Cesium.Math.toDegrees(geo.longitude).toFixed(6)),
           };
@@ -108,7 +167,7 @@ export function SharedIncidentMap({
     };
   }, []);
 
-  // Synchronize Cesium entities with drones, reports, and participant locations
+  // Synchronize Cesium entities with drones, reports, shapes, and participant locations
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer) return;
@@ -117,7 +176,7 @@ export function SharedIncidentMap({
     const nextMeta = new Map();
     let firstPos = null;
 
-    const upsertEntity = (id, type, lat, lng, labelText, colorHex, meta) => {
+    const upsertPoint = (id, type, lat, lng, labelText, colorHex, meta) => {
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
       desiredIds.add(id);
       nextMeta.set(id, { id, type, lat, lng, ...meta });
@@ -161,7 +220,7 @@ export function SharedIncidentMap({
         periodMs: POSITION_PERIOD_MS,
         nowMs,
       });
-      upsertEntity(
+      upsertPoint(
         `drone:${d.deviceId}`,
         'drone',
         p.latitude,
@@ -173,7 +232,7 @@ export function SharedIncidentMap({
     }
 
     for (const r of reports) {
-      upsertEntity(
+      upsertPoint(
         `report:${r.id}`,
         'report',
         Number(r.latitude),
@@ -185,7 +244,7 @@ export function SharedIncidentMap({
     }
 
     for (const loc of Object.values(participantLocations)) {
-      upsertEntity(
+      upsertPoint(
         `participant:${loc.participantId}`,
         'participant',
         Number(loc.latitude),
@@ -194,6 +253,47 @@ export function SharedIncidentMap({
         '#a78bfa',
         { label: loc.displayName ?? 'Participant', capturedAt: loc.capturedAt },
       );
+    }
+
+    for (const s of shapes) {
+      const coords = Array.isArray(s.coordinates) ? s.coordinates : [];
+      if (coords.length < 2) continue;
+      const id = `shape:${s.id}`;
+      const center = shapeCenter(coords);
+      const colorHex = SHAPE_COLOR[s.kind] ?? '#38bdf8';
+      const color = Cesium.Color.fromCssColorString(colorHex);
+      const flat = coords.flatMap((c) => [Number(c.lng), Number(c.lat)]);
+      const positions = Cesium.Cartesian3.fromDegreesArray(flat);
+      desiredIds.add(id);
+      nextMeta.set(id, {
+        id,
+        type: s.kind,
+        version: s.version,
+        label: `${s.label} (v${s.version})`,
+        lat: center?.lat ?? 0,
+        lng: center?.lng ?? 0,
+        updatedAt: s.updatedAt,
+      });
+      if (!firstPos && center) firstPos = center;
+
+      const existing = viewer.entities.getById(id);
+      if (existing) viewer.entities.remove(existing);
+      if (s.kind === 'line') {
+        viewer.entities.add({
+          id,
+          polyline: { positions, width: 3, material: color },
+        });
+      } else {
+        viewer.entities.add({
+          id,
+          polygon: {
+            hierarchy: positions,
+            material: color.withAlpha(0.28),
+            outline: true,
+            outlineColor: color,
+          },
+        });
+      }
     }
 
     for (const entity of [...viewer.entities.values]) {
@@ -210,7 +310,35 @@ export function SharedIncidentMap({
         destination: Cesium.Cartesian3.fromDegrees(firstPos.lng, firstPos.lat, 1200),
       });
     }
-  }, [dronePositions, reports, participantLocations, socketConnected, nowMs]);
+  }, [dronePositions, reports, shapes, participantLocations, socketConnected, nowMs]);
+
+  async function handleFinishDraw() {
+    if (!incidentId || !sessionToken || !drawMode) return;
+    const minPts = drawMode === 'line' ? 2 : 3;
+    if (drawPoints.length < minPts) {
+      onError?.(`Tap at least ${minPts} points on the map.`);
+      return;
+    }
+    const label = drawLabel.trim() || `${drawMode} ${shapes.length + 1}`;
+    onError?.('');
+    try {
+      const res = await fetch(`${config.apiUrl}/api/incidents/${incidentId}/shapes`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({ kind: drawMode, label, coordinates: drawPoints }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? `shape failed (${res.status})`);
+      setDrawMode(null);
+      setDrawPoints([]);
+      setDrawLabel('');
+    } catch (err) {
+      onError?.(err.message);
+    }
+  }
 
   return (
     <div style={{ marginBottom: 12 }}>
@@ -225,6 +353,43 @@ export function SharedIncidentMap({
           position: 'relative',
         }}
       />
+      {incidentId && sessionToken && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+          {!drawMode ? (
+            <>
+              <button type="button" onClick={() => { setDrawMode('line'); setDrawPoints([]); }} style={miniBtn}>
+                Draw Line
+              </button>
+              <button type="button" onClick={() => { setDrawMode('area'); setDrawPoints([]); }} style={miniBtn}>
+                Draw Area
+              </button>
+              {isOwner && (
+                <button type="button" onClick={() => { setDrawMode('boundary'); setDrawPoints([]); }} style={{ ...miniBtn, background: '#c2410c' }}>
+                  Set Boundary
+                </button>
+              )}
+            </>
+          ) : (
+            <>
+              <input
+                value={drawLabel}
+                onChange={(e) => setDrawLabel(e.target.value)}
+                placeholder={`${drawMode} label (${drawPoints.length} pts)`}
+                style={{ flex: 1, minWidth: 110, padding: '4px 8px', borderRadius: 6, border: '1px solid #334155', background: '#0f172a', color: '#f8fafc', fontSize: 12 }}
+              />
+              <button type="button" onClick={() => setDrawPoints((p) => p.slice(0, -1))} style={miniBtn}>
+                Undo
+              </button>
+              <button type="button" onClick={handleFinishDraw} style={{ ...miniBtn, background: '#16a34a' }}>
+                Finish
+              </button>
+              <button type="button" onClick={() => { setDrawMode(null); setDrawPoints([]); }} style={{ ...miniBtn, background: '#475569' }}>
+                Cancel
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {selected && (
         <div
           style={{
@@ -247,6 +412,7 @@ export function SharedIncidentMap({
               {selected.type === 'drone' && ` · ${selected.state} · ${formatAgeMs(selected.ageMs)}`}
               {selected.type === 'report' && selected.createdAt && ` · ${formatAge(selected.createdAt, nowMs)}`}
               {selected.type === 'participant' && selected.capturedAt && ` · ${formatAge(selected.capturedAt, nowMs)}`}
+              {selected.updatedAt && ` · ${formatAge(selected.updatedAt, nowMs)}`}
             </div>
           </div>
           <button
@@ -261,3 +427,14 @@ export function SharedIncidentMap({
     </div>
   );
 }
+
+const miniBtn = {
+  background: '#1e3a8a',
+  color: '#fff',
+  border: 'none',
+  borderRadius: 6,
+  padding: '4px 8px',
+  fontSize: 11,
+  fontWeight: 600,
+  cursor: 'pointer',
+};

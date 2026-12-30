@@ -48,6 +48,7 @@ export function JoinPage() {
   const [team, setTeam] = useState('Fire');
   const [joined, setJoined] = useState(null);
   const [reports, setReports] = useState([]);
+  const [shapes, setShapes] = useState([]);
   const [dronePositions, setDronePositions] = useState({});
   const [participantLocations, setParticipantLocations] = useState({});
   const [instructions, setInstructions] = useState([]);
@@ -83,6 +84,9 @@ export function JoinPage() {
     if (!res.ok) return;
     const data = await res.json();
     setReports(data.reports ?? []);
+    if (Array.isArray(data.shapes)) {
+      setShapes(data.shapes);
+    }
     if (Array.isArray(data.locations)) {
       setParticipantLocations((prev) => {
         let next = prev;
@@ -114,6 +118,10 @@ export function JoinPage() {
     });
     socket.on('incident:location', (loc) => {
       setParticipantLocations((prev) => mergeLocationIfNewer(prev, loc));
+    });
+    socket.on('incident:shape', (shape) => {
+      setShapes((prev) => upsertById(prev, shape));
+      void loadRecovery(joined.incident.id, joined.sessionToken);
     });
     socket.on('incident:report', (report) => {
       setReports((prev) => upsertById(prev, report));
@@ -289,11 +297,16 @@ export function JoinPage() {
             </div>
 
             <SharedIncidentMap
+              incidentId={joined.incident.id}
+              sessionToken={joined.sessionToken}
+              isOwner={false}
               dronePositions={dronePositions}
               reports={reports}
+              shapes={shapes}
               participantLocations={participantLocations}
               socketConnected={socketConnected}
               height={220}
+              onError={setError}
             />
             <LocationShareControl incidentId={joined.incident.id} sessionToken={joined.sessionToken} onError={setError} />
             <DronePanel

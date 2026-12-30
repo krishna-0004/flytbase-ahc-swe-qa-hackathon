@@ -7,7 +7,7 @@
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "test": "vitest run --exclude **/*.integration.test.js",
-    "test:db": "vitest run tests/db.integration.test.js tests/incidents.integration.test.js tests/workflow.integration.test.js tests/review.integration.test.js tests/teams.integration.test.js",
+    "test:db": "vitest run tests/db.integration.test.js tests/incidents.integration.test.js tests/workflow.integration.test.js tests/review.integration.test.js tests/teams.integration.test.js tests/shapes.integration.test.js",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node src/db/migrate.js"
   },

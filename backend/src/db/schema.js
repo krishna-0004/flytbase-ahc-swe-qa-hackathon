@@ -203,6 +203,9 @@ export const messages = pgTable(
     priority: text('priority').notNull().default('emergency'),
     audienceType: text('audience_type').notNull().default('all'),
     audienceTargetId: text('audience_target_id'),
+    contextType: text('context_type'),
+    contextId: text('context_id'),
+    contextVersion: integer('context_version'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
   },
   (t) => [
@@ -317,5 +320,33 @@ export const telemetryHistory = pgTable(
       t.attribute,
       t.sampledAt,
     ),
+  ],
+);
+
+/**
+ * M2: versioned lines, areas, and incident boundaries.
+ */
+export const mapShapes = pgTable(
+  'map_shapes',
+  {
+    id: text('id').primaryKey(),
+    incidentId: text('incident_id')
+      .notNull()
+      .references(() => incidents.id, { onDelete: 'cascade' }),
+    kind: text('kind').notNull(),
+    label: text('label').notNull(),
+    coordinates: jsonb('coordinates').notNull(),
+    version: integer('version').notNull().default(1),
+    authorParticipantId: text('author_participant_id').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+    active: boolean('active').notNull().default(true),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.incidentId, t.authorParticipantId],
+      foreignColumns: [participants.incidentId, participants.id],
+      name: 'map_shapes_author_scope_fk',
+    }),
+    index('map_shapes_incident_idx').on(t.incidentId),
   ],
 );

@@ -53,6 +53,9 @@ export function createCommunicationService({
       priority = 'emergency',
       audienceType = 'all',
       audienceTargetId = null,
+      contextType = null,
+      contextId = null,
+      contextVersion = null,
       requestId,
     }) {
       const now = new Date(clock());
@@ -85,6 +88,9 @@ export function createCommunicationService({
           priority,
           audienceType,
           audienceTargetId: audienceType === 'all' ? null : audienceTargetId,
+          contextType: contextType ?? null,
+          contextId: contextId ?? null,
+          contextVersion: contextVersion ?? null,
           createdAt: now,
         });
 

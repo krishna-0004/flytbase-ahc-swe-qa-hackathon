@@ -7,6 +7,9 @@ const sendInstructionSchema = z.object({
   priority: z.enum(['normal', 'emergency']).default('emergency'),
   audienceType: z.enum(['all', 'team', 'person']).default('all'),
   audienceTargetId: z.string().trim().min(1).max(120).optional().nullable(),
+  contextType: z.enum(['shape', 'report']).optional().nullable(),
+  contextId: z.string().trim().min(1).max(120).optional().nullable(),
+  contextVersion: z.number().int().min(1).optional().nullable(),
   requestId: z.string().trim().min(1).max(120).optional(),
 });
 
