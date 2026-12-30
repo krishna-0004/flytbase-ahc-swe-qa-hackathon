@@ -1,9 +1,14 @@
 import { config } from './config.js';
 import { createApp } from './app.js';
 import { createDb } from './db/index.js';
+import { runMigrations } from './db/migrate.js';
 const dbHandle = config.databaseUrl ? createDb(config.databaseUrl) : null;
+if (dbHandle) {
+    await runMigrations(dbHandle.db);
+}
 const { httpServer, sim, video } = createApp({
     db: dbHandle?.db ?? null,
+    operatorKey: config.operatorKey,
     simSharedSecret: config.simSharedSecret,
     simUrl: config.simUrl,
     corsOrigin: config.corsOrigin,
