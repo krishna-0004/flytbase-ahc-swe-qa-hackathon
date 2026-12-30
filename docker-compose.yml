@@ -11,14 +11,36 @@
 # (macOS, Windows/WSL2) and docker-ce on Linux.
 
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-cockpit}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cockpit}
+      POSTGRES_DB: ${POSTGRES_DB:-cockpit}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cockpit} -d ${POSTGRES_DB:-cockpit}"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "4000:4000"
     environment:
       PORT: "4000"
+      DATABASE_URL: ${DATABASE_URL:-postgresql://cockpit:cockpit@postgres:5432/cockpit}
       SIM_SHARED_SECRET: ${SIM_SHARED_SECRET:-sim-secret}
       SIM_URL: http://simulator:4100
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
@@ -83,3 +105,6 @@ services:
       MAP_TERRAIN: ${MAP_TERRAIN:-world}
       CESIUM_ION_TOKEN: ${CESIUM_ION_TOKEN:-}
     restart: unless-stopped
+
+volumes:
+  postgres_data:

@@ -1,0 +1,160 @@
+import {
+  boolean,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
+import { sql } from 'drizzle-orm';
+
+/**
+ * M1: incidents root table. Holds the per-incident event sequence counter.
+ */
+export const incidents = pgTable('incidents', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  ownerParticipantId: text('owner_participant_id'),
+  status: text('status').notNull().default('active'),
+  startedAt: timestamp('started_at', { withTimezone: true }).notNull(),
+  endedAt: timestamp('ended_at', { withTimezone: true }),
+  currentGeometryRef: text('current_geometry_ref'),
+  latestEventNumber: integer('latest_event_number').notNull().default(0),
+});
+
+/**
+ * M1: teams scoped to an incident.
+ */
+export const teams = pgTable(
+  'teams',
+  {
+    id: text('id').primaryKey(),
+    incidentId: text('incident_id')
+      .notNull()
+      .references(() => incidents.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    type: text('type').notNull(),
+    restrictedMembership: boolean('restricted_membership').notNull().default(false),
+  },
+  (t) => [unique('teams_incident_id_uq').on(t.incidentId, t.id)],
+);
+
+/**
+ * M1: participants admitted to an incident.
+ */
+export const participants = pgTable(
+  'participants',
+  {
+    id: text('id').primaryKey(),
+    incidentId: text('incident_id')
+      .notNull()
+      .references(() => incidents.id, { onDelete: 'cascade' }),
+    displayName: text('display_name').notNull(),
+    teamId: text('team_id'),
+    assignedRole: text('assigned_role').notNull(),
+    joinedAt: timestamp('joined_at', { withTimezone: true }).notNull(),
+    leftAt: timestamp('left_at', { withTimezone: true }),
+    removedAt: timestamp('removed_at', { withTimezone: true }),
+  },
+  (t) => [
+    unique('participants_incident_id_uq').on(t.incidentId, t.id),
+    foreignKey({
+      columns: [t.incidentId, t.teamId],
+      foreignColumns: [teams.incidentId, teams.id],
+      name: 'participants_team_scope_fk',
+    }),
+  ],
+);
+
+/**
+ * M1: guest invitations with hashed token digests.
+ */
+export const invitations = pgTable(
+  'invitations',
+  {
+    id: text('id').primaryKey(),
+    incidentId: text('incident_id')
+      .notNull()
+      .references(() => incidents.id, { onDelete: 'cascade' }),
+    tokenDigest: text('token_digest').notNull().unique(),
+    createdByParticipantId: text('created_by_participant_id').notNull(),
+    restrictedTeamId: text('restricted_team_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.incidentId, t.createdByParticipantId],
+      foreignColumns: [participants.incidentId, participants.id],
+      name: 'invitations_creator_scope_fk',
+    }),
+    foreignKey({
+      columns: [t.incidentId, t.restrictedTeamId],
+      foreignColumns: [teams.incidentId, teams.id],
+      name: 'invitations_team_scope_fk',
+    }),
+  ],
+);
+
+/**
+ * M1: participant sessions for resumable identity.
+ */
+export const participantSessions = pgTable(
+  'participant_sessions',
+  {
+    id: text('id').primaryKey(),
+    incidentId: text('incident_id')
+      .notNull()
+      .references(() => incidents.id, { onDelete: 'cascade' }),
+    participantId: text('participant_id').notNull(),
+    sessionDigest: text('session_digest').notNull().unique(),
+    issuedAt: timestamp('issued_at', { withTimezone: true }).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.incidentId, t.participantId],
+      foreignColumns: [participants.incidentId, participants.id],
+      name: 'participant_sessions_participant_scope_fk',
+    }),
+    index('participant_sessions_incident_participant_idx').on(t.incidentId, t.participantId),
+  ],
+);
+
+/**
+ * M6: append-only incident event log with per-incident sequence ordering.
+ */
+export const incidentEvents = pgTable(
+  'incident_events',
+  {
+    id: text('id').primaryKey(),
+    incidentId: text('incident_id')
+      .notNull()
+      .references(() => incidents.id, { onDelete: 'cascade' }),
+    sequence: integer('sequence').notNull(),
+    actorId: text('actor_id'),
+    actorSource: text('actor_source').notNull(),
+    eventType: text('event_type').notNull(),
+    objectType: text('object_type'),
+    objectId: text('object_id'),
+    payload: jsonb('payload').notNull().default({}),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    recordedAt: timestamp('recorded_at', { withTimezone: true }).notNull().defaultNow(),
+    visibility: text('visibility').notNull().default('incident'),
+    requestId: text('request_id'),
+  },
+  (t) => [
+    uniqueIndex('incident_events_incident_seq_uq').on(t.incidentId, t.sequence),
+    uniqueIndex('incident_events_dedup_uq')
+      .on(t.incidentId, t.actorId, t.requestId)
+      .where(sql`${t.requestId} IS NOT NULL`),
+    index('incident_events_incident_type_idx').on(t.incidentId, t.eventType),
+  ],
+);

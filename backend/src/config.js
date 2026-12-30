@@ -2,6 +2,7 @@ import { ORG_ID } from '@cockpit/protocol';
 const env = process.env;
 export const config = {
     port: Number(env.PORT ?? 4000),
+    databaseUrl: env.DATABASE_URL ?? null,
     simSharedSecret: env.SIM_SHARED_SECRET ?? 'sim-secret',
     simUrl: env.SIM_URL ?? 'http://localhost:4100',
     corsOrigin: (env.CORS_ORIGIN ?? '*').split(','),

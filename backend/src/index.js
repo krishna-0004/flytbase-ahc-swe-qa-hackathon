@@ -1,6 +1,9 @@
 import { config } from './config.js';
 import { createApp } from './app.js';
+import { createDb } from './db/index.js';
+const dbHandle = config.databaseUrl ? createDb(config.databaseUrl) : null;
 const { httpServer, sim, video } = createApp({
+    db: dbHandle?.db ?? null,
     simSharedSecret: config.simSharedSecret,
     simUrl: config.simUrl,
     corsOrigin: config.corsOrigin,

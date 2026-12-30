@@ -5,8 +5,8 @@ Read this before changing anything. The human-facing guide is [README.md](README
 ## What this is
 
 A self-contained drone cockpit used as a base layer for a hackathon. Participants
-add a feature. Four Docker services plus a shared types
-package. No auth, no database, no external accounts. Nothing persists between restarts.
+add a feature. Five Docker services (including PostgreSQL) plus a shared contract
+package. No auth, no external accounts. M1 and `incident_events` persist in PostgreSQL.
 
 ## Repo map
 
@@ -66,7 +66,7 @@ Ports: cockpit 4010, backend 4000, WHEP 8889, RTSP 8554, WebRTC media 8189.
 - Adding a fault: `FAULT_KINDS` in protocol, handle it in `backend/src/control/faults.js`, add a button in `dashboard.html`.
 - Tests live next to the code (`*.test.js`) or in `backend/tests/`, `simulator/tests/`. Use vitest.
 - Keep the simulator deterministic: use the seeded RNG in `simulator/src/rng.js`, never `Math.random()`.
-- Do not add auth, a database, or a new service unless the task asks for it.
+- Do not add auth or a new service unless the task asks for it.
 
 ## Gotchas
 
