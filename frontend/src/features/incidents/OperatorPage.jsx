@@ -4,37 +4,42 @@ import { config } from '../../config';
 import {
   LocationShareControl,
   ReportForm,
-  btnStyle,
   formatAge,
   formatElapsed,
-  inputStyle,
   mergeDronePositionIfNewer,
   mergeLocationIfNewer,
   upsertById,
 } from './shared';
 import { DronePanel } from './DronePanel';
 import { SharedIncidentMap } from './SharedIncidentMap';
+import { StatusPill } from './StatusPill';
+import { formatTimelineEvent } from './formatters';
+import { FOCUS_RING_CSS, TOKENS, baseButtonStyle, baseInputStyle } from './tokens';
 
-const pageStyle = {
-  minHeight: '100vh',
-  background: '#0f172a',
-  color: '#f8fafc',
-  fontFamily: 'system-ui, sans-serif',
-  padding: '24px 16px',
-};
+const LAYOUT_CSS = `
+  .op-grid {
+    display: grid;
+    grid-template-columns: minmax(230px, 280px) 1fr minmax(290px, 370px);
+    gap: 12px;
+    align-items: start;
+  }
+  @media (max-width: 960px) {
+    .op-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+`;
 
-const cardStyle = {
-  maxWidth: 640,
-  margin: '0 auto',
-  background: '#1e293b',
-  borderRadius: 12,
-  padding: 20,
-  boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
+const panelStyle = {
+  background: TOKENS.surface,
+  border: `1px solid ${TOKENS.border}`,
+  borderRadius: TOKENS.radius,
+  padding: 12,
 };
 
 /**
- * Operator page to create an incident, share the invite link, view live roster/reports,
- * send emergency instructions with Pending/Delivered/Acknowledged receipts, view timeline, and close.
+ * Full-width desktop operator command page (stacks cleanly on phone).
+ * Three columns: People | Large Map | Drone, Send Message, Timeline.
  */
 export function OperatorPage() {
   const [name, setName] = useState('');
@@ -55,6 +60,8 @@ export function OperatorPage() {
   const [audienceTarget, setAudienceTarget] = useState('Fire');
   const [nowMs, setNowMs] = useState(Date.now());
   const [review, setReview] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
   const [socketObj, setSocketObj] = useState(null);
   const [socketConnected, setSocketConnected] = useState(false);
   const [error, setError] = useState('');
@@ -78,9 +85,7 @@ export function OperatorPage() {
       setParticipants(data.participants ?? []);
     }
     setReports(data.reports ?? []);
-    if (Array.isArray(data.shapes)) {
-      setShapes(data.shapes);
-    }
+    if (Array.isArray(data.shapes)) setShapes(data.shapes);
     if (Array.isArray(data.locations)) {
       setParticipantLocations((prev) => {
         let next = prev;
@@ -91,6 +96,26 @@ export function OperatorPage() {
     setInstructions(data.instructions ?? []);
     setTimeline(data.timeline ?? []);
   }
+
+  useEffect(() => {
+    if (!incident || !sessionToken || incident.status !== 'active') return;
+    fetch(`${config.apiUrl}/api/incidents/${incident.id}/drones`, {
+      headers: { authorization: `Bearer ${sessionToken}` },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!Array.isArray(data?.drones)) return;
+        const now = Date.now();
+        setDronePositions((prev) => {
+          let next = prev;
+          for (const d of data.drones) {
+            if (d.global_position) next = mergeDronePositionIfNewer(next, d.id, d.global_position, now);
+          }
+          return next;
+        });
+      })
+      .catch(() => undefined);
+  }, [incident?.id, incident?.status, sessionToken]);
 
   useEffect(() => {
     if (!incident || !sessionToken || incident.status !== 'active') return undefined;
@@ -134,17 +159,18 @@ export function OperatorPage() {
     });
     socket.on('incident:instruction_receipt', (rcpt) => {
       setInstructions((prev) =>
-        prev.map((m) => {
-          if (m.id !== rcpt.messageId) return m;
-          return {
-            ...m,
-            receipts: (m.receipts ?? []).map((r) =>
-              r.participantId === rcpt.participantId
-                ? { ...r, deliveredAt: rcpt.deliveredAt, acknowledgedAt: rcpt.acknowledgedAt, status: rcpt.status }
-                : r,
-            ),
-          };
-        }),
+        prev.map((m) =>
+          m.id !== rcpt.messageId
+            ? m
+            : {
+                ...m,
+                receipts: (m.receipts ?? []).map((r) =>
+                  r.participantId === rcpt.participantId
+                    ? { ...r, deliveredAt: rcpt.deliveredAt, acknowledgedAt: rcpt.acknowledgedAt, status: rcpt.status }
+                    : r,
+                ),
+              },
+        ),
       );
       if (rcpt.status === 'acknowledged') void loadRecovery(incident.id, sessionToken);
     });
@@ -241,6 +267,7 @@ export function OperatorPage() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? `failed (${res.status})`);
       setIncident(json.incident);
+      setConfirmClose(false);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -250,55 +277,209 @@ export function OperatorPage() {
 
   const inviteUrl = inviteToken ? `${window.location.origin}/join/${inviteToken}` : '';
 
-  return (
-    <div style={pageStyle}>
-      <div style={cardStyle}>
-        <h2 style={{ marginTop: 0 }}>Operator — Incident Control</h2>
-        {error && <p style={{ color: '#f87171', margin: '0 0 12px' }}>{error}</p>}
+  async function handleCopyInvite() {
+    if (!inviteUrl) return;
+    try {
+      await navigator.clipboard.writeText(inviteUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError('Could not copy automatically — select the invite link box.');
+    }
+  }
 
-        {!incident ? (
+  // Latest ack status per participant from the most recent instruction addressed to them.
+  const latestAckByParticipant = new Map();
+  for (const m of instructions) {
+    for (const r of m.receipts ?? []) {
+      latestAckByParticipant.set(r.participantId, r.status);
+    }
+  }
+
+  const firstDronePos = Object.values(dronePositions)[0]?.payload?.position;
+  const referencePoint = firstDronePos
+    ? { lat: firstDronePos.latitude, lng: firstDronePos.longitude }
+    : reports[0]
+      ? { lat: Number(reports[0].latitude), lng: Number(reports[0].longitude) }
+      : null;
+
+  if (!incident) {
+    return (
+      <div style={{ minHeight: '100vh', background: TOKENS.bg, color: TOKENS.text, padding: 24, fontFamily: 'system-ui, sans-serif' }}>
+        <style>{FOCUS_RING_CSS}</style>
+        <div style={{ maxWidth: 460, margin: '40px auto', ...panelStyle, padding: 24 }}>
+          <h1 style={{ marginTop: 0, fontSize: 22 }}>Operator — Start Incident</h1>
+          {error && <p role="alert" style={{ color: '#fca5a5', margin: '0 0 12px' }}>{error}</p>}
           <form onSubmit={handleCreate}>
-            <label style={{ display: 'block', marginBottom: 4, fontSize: 13 }}>Incident name</label>
+            <label htmlFor="inc-name" style={{ display: 'block', marginBottom: 4, fontSize: 13 }}>Incident name</label>
             <input
-              style={inputStyle}
+              id="inc-name"
+              className="inc-focus"
+              style={{ ...baseInputStyle, marginBottom: 12 }}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Warehouse Search"
               required
             />
-            <label style={{ display: 'block', marginBottom: 4, fontSize: 13 }}>Operator key</label>
+            <label htmlFor="op-key" style={{ display: 'block', marginBottom: 4, fontSize: 13 }}>Operator key</label>
             <input
-              style={inputStyle}
+              id="op-key"
+              className="inc-focus"
+              style={{ ...baseInputStyle, marginBottom: 16 }}
               type="password"
               value={operatorKey}
               onChange={(e) => setOperatorKey(e.target.value)}
               required
             />
-            <button style={btnStyle} type="submit" disabled={busy}>
+            <button className="inc-focus" style={{ ...baseButtonStyle, width: '100%' }} type="submit" disabled={busy}>
               {busy ? 'Creating…' : 'Create incident'}
             </button>
           </form>
-        ) : (
-          <div>
-            <p style={{ margin: '0 0 8px' }}>
-              <strong>{incident.name}</strong> —{' '}
-              <span style={{ color: incident.status === 'active' ? '#4ade80' : '#f87171' }}>
-                {incident.status}
-              </span>{' '}
-              <span style={{ color: '#94a3b8', fontSize: 13 }}>
-                · {formatElapsed(incident.startedAt, incident.endedAt, nowMs)} ·{' '}
-                {socketConnected ? 'Live' : 'Disconnected'}
-              </span>
-            </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div style={{ minHeight: '100vh', background: TOKENS.bg, color: TOKENS.text, fontFamily: 'system-ui, sans-serif' }}>
+      <style>{FOCUS_RING_CSS + LAYOUT_CSS}</style>
+
+      {/* Top Bar */}
+      <header
+        style={{
+          position: 'sticky',
+          top: 0,
+          zIndex: 20,
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 10,
+          padding: '10px 16px',
+          background: TOKENS.surface,
+          borderBottom: `1px solid ${TOKENS.border}`,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <strong style={{ fontSize: 17 }}>{incident.name}</strong>
+          <span style={{ fontSize: 13, color: TOKENS.textMuted, fontVariantNumeric: 'tabular-nums' }}>
+            {formatElapsed(incident.startedAt, incident.endedAt, nowMs)}
+          </span>
+          <span style={{ fontSize: 13, color: incident.status === 'active' ? TOKENS.successText : '#fca5a5', fontWeight: 700 }}>
+            {incident.status}
+          </span>
+          <StatusPill state={socketConnected ? 'Live' : 'Disconnected'} />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {incident.status === 'active' && (
+            <button
+              type="button"
+              className="inc-focus"
+              style={{ ...baseButtonStyle, background: '#334155', fontSize: 13, padding: '0 14px' }}
+              onClick={handleCopyInvite}
+            >
+              {copied ? 'Copied!' : 'Copy invite link'}
+            </button>
+          )}
+          {incident.status === 'active' && !confirmClose && (
+            <button
+              type="button"
+              className="inc-focus"
+              style={{ ...baseButtonStyle, background: TOKENS.danger, fontSize: 13, padding: '0 14px' }}
+              onClick={() => setConfirmClose(true)}
+              disabled={busy}
+            >
+              Close incident
+            </button>
+          )}
+          {incident.status === 'active' && confirmClose && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontSize: 13, color: '#fde68a' }}>End access for everyone?</span>
+              <button
+                type="button"
+                className="inc-focus"
+                style={{ ...baseButtonStyle, background: TOKENS.danger, fontSize: 13, padding: '0 12px' }}
+                onClick={handleClose}
+                disabled={busy}
+              >
+                {busy ? 'Closing…' : 'Confirm'}
+              </button>
+              <button
+                type="button"
+                className="inc-focus"
+                style={{ ...baseButtonStyle, background: '#475569', fontSize: 13, padding: '0 12px' }}
+                onClick={() => setConfirmClose(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      </header>
+
+      <main style={{ padding: 12, maxWidth: '100%', boxSizing: 'border-box' }}>
+        {error && (
+          <div role="alert" style={{ background: '#450a0a', color: '#fca5a5', border: '1px solid #f87171', borderRadius: 8, padding: 10, marginBottom: 10 }}>
+            {error}
+          </div>
+        )}
+
+        <div className="op-grid">
+          {/* Left Column: People + Invite */}
+          <section style={panelStyle}>
             {incident.status === 'active' && (
               <div style={{ marginBottom: 14 }}>
-                <label style={{ display: 'block', fontSize: 13, marginBottom: 4 }}>Guest invite link</label>
-                <input style={inputStyle} readOnly value={inviteUrl} onFocus={(e) => e.target.select()} />
+                <label style={{ display: 'block', fontSize: 12, color: TOKENS.textMuted, marginBottom: 4 }}>
+                  Guest invite link
+                </label>
+                <input
+                  className="inc-focus"
+                  style={{ ...baseInputStyle, fontSize: 12 }}
+                  readOnly
+                  value={inviteUrl}
+                  onFocus={(e) => e.target.select()}
+                />
               </div>
             )}
+            <h3 style={{ margin: '0 0 8px', fontSize: 15 }}>Roster ({participants.length})</h3>
+            <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+              {participants.map((p) => {
+                const ackStatus = latestAckByParticipant.get(p.id);
+                return (
+                  <li
+                    key={p.id}
+                    style={{
+                      background: TOKENS.surfaceAlt,
+                      border: `1px solid ${TOKENS.border}`,
+                      borderRadius: 8,
+                      padding: 8,
+                      marginBottom: 6,
+                      fontSize: 13,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600 }}>
+                      <span>{p.displayName}</span>
+                      <span style={{ color: TOKENS.textMuted, fontSize: 12 }}>
+                        {p.leftAt ? 'left' : p.team ?? p.assignedRole}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 12, color: TOKENS.textMuted }}>
+                      <span>{p.leftAt ? 'Left' : socketConnected ? 'Connected' : 'Disconnected'}</span>
+                      {ackStatus && (
+                        <span style={{ color: ackStatus === 'acknowledged' ? TOKENS.successText : ackStatus === 'delivered' ? '#7dd3fc' : TOKENS.warningText }}>
+                          {ackStatus}
+                        </span>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
 
-            <h3 style={{ margin: '12px 0 6px', fontSize: 16 }}>Roster ({participants.length})</h3>
-            {incident.status === 'active' && (
+          {/* Center Column: Large Map + Reports */}
+          <section style={panelStyle}>
+            {incident.status === 'active' ? (
               <>
                 <SharedIncidentMap
                   incidentId={incident.id}
@@ -309,166 +490,39 @@ export function OperatorPage() {
                   shapes={shapes}
                   participantLocations={participantLocations}
                   socketConnected={socketConnected}
-                  height={260}
+                  height="58vh"
                   onError={setError}
                 />
                 <LocationShareControl incidentId={incident.id} sessionToken={sessionToken} onError={setError} />
-                <DronePanel
-                  incidentId={incident.id}
-                  sessionToken={sessionToken}
-                  socket={socketObj}
-                  socketConnected={socketConnected}
-                />
-              </>
-            )}
-            <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 14px' }}>
-              {participants.map((p) => (
-                <li
-                  key={p.id}
-                  style={{
-                    padding: '6px 10px',
-                    background: '#0f172a',
-                    borderRadius: 6,
-                    marginBottom: 4,
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  <span>{p.displayName}{p.team ? ` (${p.team})` : ''}</span>
-                  <span style={{ color: '#94a3b8', fontSize: 13 }}>
-                    {p.leftAt ? 'left' : p.assignedRole}
-                  </span>
-                </li>
-              ))}
-            </ul>
-
-            {incident.status === 'active' && (
-              <>
-                <h3 style={{ margin: '14px 0 6px', fontSize: 16 }}>Emergency Instruction</h3>
-                <form onSubmit={handleSendInstruction} style={{ marginBottom: 14 }}>
-                  <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
-                    <select style={{ ...inputStyle, marginBottom: 0, flex: 1 }} value={msgPriority} onChange={(e) => setMsgPriority(e.target.value)}>
-                      <option value="emergency">Emergency</option>
-                      <option value="normal">Normal</option>
-                    </select>
-                    <select style={{ ...inputStyle, marginBottom: 0, flex: 1 }} value={audienceType} onChange={(e) => setAudienceType(e.target.value)}>
-                      <option value="all">Everyone</option>
-                      <option value="team">Team</option>
-                      <option value="person">Person</option>
-                    </select>
-                    {audienceType === 'team' && (
-                      <select style={{ ...inputStyle, marginBottom: 0, flex: 1 }} value={audienceTarget} onChange={(e) => setAudienceTarget(e.target.value)}>
-                        <option value="Fire">Fire</option>
-                        <option value="Medical">Medical</option>
-                        <option value="Police">Police</option>
-                        <option value="Utility">Utility</option>
-                      </select>
-                    )}
-                    {audienceType === 'person' && (
-                      <select style={{ ...inputStyle, marginBottom: 0, flex: 1 }} value={audienceTarget} onChange={(e) => setAudienceTarget(e.target.value)}>
-                        {participants.map((p) => (
-                          <option key={p.id} value={p.id}>{p.displayName}</option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-                  <input
-                    style={inputStyle}
-                    value={instructionBody}
-                    onChange={(e) => setInstructionBody(e.target.value)}
-                    placeholder="e.g. Clear north gate immediately"
-                    required
-                  />
-                  <button style={{ ...btnStyle, background: '#ea580c' }} type="submit" disabled={busy}>
-                    Send to everyone
-                  </button>
-                </form>
-              </>
-            )}
-
-            <h3 style={{ margin: '14px 0 6px', fontSize: 16 }}>Instructions ({instructions.length})</h3>
-            {instructions.length === 0 ? (
-              <p style={{ color: '#94a3b8', fontSize: 13, marginTop: 0 }}>None sent yet.</p>
-            ) : (
-              instructions.map((m) => (
-                <div key={m.id} style={{ background: '#0f172a', borderRadius: 8, padding: 10, marginBottom: 8 }}>
-                  <div style={{ fontWeight: 600, marginBottom: 4 }}>{m.body}</div>
-                  <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 6 }}>
-                    Sent {formatAge(m.createdAt, nowMs)}
-                  </div>
-                  {(m.receipts ?? []).map((r) => (
-                    <div
-                      key={r.participantId}
-                      style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '2px 0' }}
-                    >
-                      <span>{r.displayName}</span>
-                      <span
-                        style={{
-                          textTransform: 'capitalize',
-                          color:
-                            r.status === 'acknowledged'
-                              ? '#4ade80'
-                              : r.status === 'delivered'
-                                ? '#38bdf8'
-                                : '#facc15',
-                        }}
-                      >
-                        {r.status}
-                      </span>
-                    </div>
+                <h3 style={{ margin: '10px 0 6px', fontSize: 15 }}>Point Reports ({reports.length})</h3>
+                <ReportForm incidentId={incident.id} sessionToken={sessionToken} onError={setError} referencePoint={referencePoint} />
+                <ul style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+                  {reports.map((r) => (
+                    <li key={r.id} style={{ background: TOKENS.surfaceAlt, borderRadius: 6, padding: '8px 10px', marginBottom: 6 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <strong>{r.label}</strong>
+                        <span style={{ fontSize: 12, color: '#cbd5e1' }}>{r.status}</span>
+                      </div>
+                      <div style={{ fontSize: 12, color: TOKENS.textMuted }}>
+                        {Number(r.latitude).toFixed(5)}, {Number(r.longitude).toFixed(5)} · {r.authorName} · {formatAge(r.createdAt, nowMs)}
+                      </div>
+                    </li>
                   ))}
-                </div>
-              ))
-            )}
-
-            <h3 style={{ margin: '14px 0 6px', fontSize: 16 }}>Point Reports ({reports.length})</h3>
-            {incident.status === 'active' && (
-              <ReportForm incidentId={incident.id} sessionToken={sessionToken} onError={setError} />
-            )}
-            <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 14px' }}>
-              {reports.map((r) => (
-                <li key={r.id} style={{ background: '#0f172a', borderRadius: 6, padding: '8px 10px', marginBottom: 6 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                    <strong>{r.label}</strong>
-                    <span style={{ fontSize: 12, color: '#cbd5e1' }}>{r.status}</span>
-                  </div>
-                  <div style={{ fontSize: 12, color: '#94a3b8' }}>
-                    {Number(r.latitude).toFixed(5)}, {Number(r.longitude).toFixed(5)} · {r.authorName} ·{' '}
-                    {formatAge(r.createdAt, nowMs)}
-                  </div>
-                </li>
-              ))}
-            </ul>
-
-            <h3 style={{ margin: '14px 0 6px', fontSize: 16 }}>Timeline ({timeline.length})</h3>
-            <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 16px', fontSize: 12, color: '#cbd5e1' }}>
-              {timeline.map((ev) => (
-                <li key={ev.id} style={{ padding: '3px 0', borderBottom: '1px solid #334155' }}>
-                  #{ev.sequence} <strong>{ev.eventType}</strong> · {formatAge(ev.occurredAt, nowMs)}
-                </li>
-              ))}
-            </ul>
-
-            {incident.status === 'active' ? (
-              <button
-                style={{ ...btnStyle, background: '#dc2626' }}
-                type="button"
-                onClick={handleClose}
-                disabled={busy}
-              >
-                {busy ? 'Closing…' : 'Close incident'}
-              </button>
+                </ul>
+              </>
             ) : (
               <div>
+                <h3 style={{ marginTop: 0 }}>Incident Closed</h3>
                 <button
-                  style={{ ...btnStyle, background: '#475569', marginBottom: 12 }}
+                  className="inc-focus"
+                  style={{ ...baseButtonStyle, background: '#475569', marginBottom: 12 }}
                   type="button"
                   onClick={handleLoadReview}
                 >
                   Load read-only review
                 </button>
                 {review && (
-                  <div style={{ background: '#0f172a', borderRadius: 8, padding: 12, fontSize: 12 }}>
+                  <div style={{ background: TOKENS.surfaceAlt, borderRadius: 8, padding: 12, fontSize: 13 }}>
                     <h4 style={{ margin: '0 0 8px' }}>Closed Incident Review (Read-Only)</h4>
                     <div>Attendance: {review.attendance?.length ?? 0}</div>
                     <div>Reports: {review.reports?.length ?? 0}</div>
@@ -477,8 +531,8 @@ export function OperatorPage() {
                     <div>Telemetry samples: {review.telemetrySamples?.length ?? 0}</div>
                     <ul style={{ listStyle: 'none', padding: 0, margin: '8px 0 0' }}>
                       {(review.timeline ?? []).map((ev) => (
-                        <li key={ev.id} style={{ padding: '2px 0', borderBottom: '1px solid #1e293b' }}>
-                          #{ev.sequence} <strong>{ev.eventType}</strong> by {ev.actorName} · {ev.occurredAt}
+                        <li key={ev.id} style={{ padding: '4px 0', borderBottom: `1px solid ${TOKENS.border}` }}>
+                          {formatTimelineEvent(ev, review.attendance)} · {ev.occurredAt}
                         </li>
                       ))}
                     </ul>
@@ -486,9 +540,98 @@ export function OperatorPage() {
                 )}
               </div>
             )}
-          </div>
-        )}
-      </div>
+          </section>
+
+          {/* Right Column: Drone, Send Message, Timeline */}
+          <section style={panelStyle}>
+            {incident.status === 'active' && (
+              <DronePanel
+                incidentId={incident.id}
+                sessionToken={sessionToken}
+                socket={socketObj}
+                socketConnected={socketConnected}
+              />
+            )}
+
+            {incident.status === 'active' && (
+              <>
+                <h3 style={{ margin: '10px 0 6px', fontSize: 15 }}>Emergency Instruction</h3>
+                <form onSubmit={handleSendInstruction} style={{ marginBottom: 12 }}>
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 8 }}>
+                    <select className="inc-focus" style={{ ...baseInputStyle, flex: 1 }} value={msgPriority} onChange={(e) => setMsgPriority(e.target.value)}>
+                      <option value="emergency">Emergency</option>
+                      <option value="normal">Normal</option>
+                    </select>
+                    <select className="inc-focus" style={{ ...baseInputStyle, flex: 1 }} value={audienceType} onChange={(e) => setAudienceType(e.target.value)}>
+                      <option value="all">Everyone</option>
+                      <option value="team">Team</option>
+                      <option value="person">Person</option>
+                    </select>
+                    {audienceType === 'team' && (
+                      <select className="inc-focus" style={{ ...baseInputStyle, flex: 1 }} value={audienceTarget} onChange={(e) => setAudienceTarget(e.target.value)}>
+                        <option value="Fire">Fire</option>
+                        <option value="Medical">Medical</option>
+                        <option value="Police">Police</option>
+                        <option value="Utility">Utility</option>
+                      </select>
+                    )}
+                    {audienceType === 'person' && (
+                      <select className="inc-focus" style={{ ...baseInputStyle, flex: 1 }} value={audienceTarget} onChange={(e) => setAudienceTarget(e.target.value)}>
+                        {participants.map((p) => (
+                          <option key={p.id} value={p.id}>{p.displayName}</option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                  <input
+                    className="inc-focus"
+                    style={{ ...baseInputStyle, marginBottom: 8 }}
+                    value={instructionBody}
+                    onChange={(e) => setInstructionBody(e.target.value)}
+                    placeholder="e.g. Clear north gate immediately"
+                    required
+                  />
+                  <button className="inc-focus" style={{ ...baseButtonStyle, width: '100%', background: '#ea580c' }} type="submit" disabled={busy}>
+                    Send to everyone
+                  </button>
+                </form>
+              </>
+            )}
+
+            <h3 style={{ margin: '10px 0 6px', fontSize: 15 }}>Instructions ({instructions.length})</h3>
+            {instructions.length === 0 ? (
+              <p style={{ color: TOKENS.textMuted, fontSize: 13, marginTop: 0 }}>None sent yet.</p>
+            ) : (
+              instructions.map((m) => (
+                <div key={m.id} style={{ background: TOKENS.surfaceAlt, borderRadius: 8, padding: 10, marginBottom: 8 }}>
+                  <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>{m.body}</div>
+                  <div style={{ fontSize: 12, color: TOKENS.textMuted, marginBottom: 4 }}>
+                    Sent {formatAge(m.createdAt, nowMs)}
+                  </div>
+                  {(m.receipts ?? []).map((r) => (
+                    <div key={r.participantId} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, padding: '2px 0' }}>
+                      <span>{r.displayName}</span>
+                      <span style={{ textTransform: 'capitalize', color: r.status === 'acknowledged' ? TOKENS.successText : r.status === 'delivered' ? '#7dd3fc' : TOKENS.warningText }}>
+                        {r.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ))
+            )}
+
+            <h3 style={{ margin: '12px 0 6px', fontSize: 15 }}>Timeline ({timeline.length})</h3>
+            <ul style={{ listStyle: 'none', padding: 0, margin: 0, fontSize: 13, maxHeight: 240, overflowY: 'auto' }}>
+              {timeline.map((ev) => (
+                <li key={ev.id} style={{ padding: '6px 0', borderBottom: `1px solid ${TOKENS.border}` }}>
+                  <div>{formatTimelineEvent(ev, participants)}</div>
+                  <div style={{ fontSize: 11, color: TOKENS.textMuted }}>{formatAge(ev.occurredAt, nowMs)}</div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
+      </main>
     </div>
   );
 }

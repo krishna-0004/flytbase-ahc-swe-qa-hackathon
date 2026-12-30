@@ -353,7 +353,7 @@ export function JoinPage() {
           {joined.participant?.team ? ` (${joined.participant.team})` : ''}
         </p>
 
-        {/* Large map (~half screen height) with drones visible by default */}
+        {/* Map shrinks when a panel below is open so tabs swap directly underneath without long scroll */}
         <SharedIncidentMap
           incidentId={joined.incident.id}
           sessionToken={joined.sessionToken}
@@ -363,9 +363,11 @@ export function JoinPage() {
           shapes={shapes}
           participantLocations={participantLocations}
           socketConnected={socketConnected}
-          height="46vh"
+          height={activeTab ? '34vh' : '50vh'}
           onError={setError}
         />
+
+        <div style={{ maxHeight: '42vh', overflowY: 'auto', paddingRight: 2 }}>
 
         {activeTab === 'messages' && (
           <section aria-label="Messages">
@@ -447,6 +449,7 @@ export function JoinPage() {
             )}
           </section>
         )}
+        </div>
       </main>
 
       <BottomTabs activeTab={activeTab} onChange={setActiveTab} unreadCount={unacked.length} />

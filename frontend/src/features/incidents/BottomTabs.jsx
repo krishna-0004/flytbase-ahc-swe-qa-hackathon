@@ -8,7 +8,7 @@ const TABS = [
 ];
 
 /**
- * Fixed bottom tab bar (>= 48px touch targets) with unread count badge on Messages.
+ * Fixed bottom tab bar (>= 52px touch targets) with non-overlapping unread badge on Messages.
  */
 export function BottomTabs({ activeTab, onChange, unreadCount = 0 }) {
   return (
@@ -37,7 +37,7 @@ export function BottomTabs({ activeTab, onChange, unreadCount = 0 }) {
             aria-current={active ? 'page' : undefined}
             style={{
               position: 'relative',
-              minHeight: 52,
+              minHeight: 54,
               border: 'none',
               background: active ? '#1e293b' : 'transparent',
               color: active ? '#93c5fd' : TOKENS.textMuted,
@@ -45,16 +45,17 @@ export function BottomTabs({ activeTab, onChange, unreadCount = 0 }) {
               fontSize: 13,
               cursor: 'pointer',
               borderTop: active ? '2px solid #60a5fa' : '2px solid transparent',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 5,
             }}
           >
-            {tab.label}
+            <span>{tab.label}</span>
             {tab.id === 'messages' && unreadCount > 0 && (
               <span
                 aria-label={`${unreadCount} unread`}
                 style={{
-                  position: 'absolute',
-                  top: 6,
-                  right: 10,
                   minWidth: 18,
                   height: 18,
                   padding: '0 5px',

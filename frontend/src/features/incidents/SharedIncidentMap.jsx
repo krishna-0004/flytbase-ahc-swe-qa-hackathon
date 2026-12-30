@@ -33,6 +33,11 @@ function createImageryProvider(kind) {
   });
 }
 
+function friendlyDroneName(deviceId) {
+  const m = /^drone-(\d+)$/i.exec(deviceId ?? '');
+  return m ? `Drone ${m[1]}` : deviceId;
+}
+
 function shapeCenter(coords) {
   if (!coords?.length) return null;
   const lat = coords.reduce((s, c) => s + Number(c.lat), 0) / coords.length;
@@ -176,7 +181,7 @@ export function SharedIncidentMap({
     const nextMeta = new Map();
     let firstPos = null;
 
-    const upsertPoint = (id, type, lat, lng, labelText, colorHex, meta) => {
+    const upsertPoint = (id, type, lat, lng, labelText, colorHex, meta, offsetY = -16) => {
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
       desiredIds.add(id);
       nextMeta.set(id, { id, type, lat, lng, ...meta });
@@ -186,7 +191,10 @@ export function SharedIncidentMap({
       const existing = viewer.entities.getById(id);
       if (existing) {
         existing.position = position;
-        if (existing.label) existing.label.text = labelText;
+        if (existing.label) {
+          existing.label.text = labelText;
+          existing.label.pixelOffset = new Cesium.Cartesian2(0, offsetY);
+        }
         if (existing.point) existing.point.color = color;
       } else {
         viewer.entities.add({
@@ -200,36 +208,45 @@ export function SharedIncidentMap({
           },
           label: {
             text: labelText,
-            font: '12px sans-serif',
+            font: 'bold 12px sans-serif',
             fillColor: Cesium.Color.WHITE,
             outlineColor: Cesium.Color.BLACK,
-            outlineWidth: 3,
+            outlineWidth: 4,
             style: Cesium.LabelStyle.FILL_AND_OUTLINE,
-            pixelOffset: new Cesium.Cartesian2(0, -16),
+            pixelOffset: new Cesium.Cartesian2(0, offsetY),
+            showBackground: true,
+            backgroundColor: Cesium.Color.fromCssColorString('rgba(15, 23, 42, 0.78)'),
           },
         });
       }
     };
 
-    for (const d of Object.values(dronePositions)) {
+    const sortedDrones = Object.values(dronePositions).sort((a, b) =>
+      String(a.deviceId).localeCompare(String(b.deviceId)),
+    );
+    sortedDrones.forEach((d, idx) => {
       const p = d?.payload?.position;
-      if (!p) continue;
+      if (!p) return;
       const fresh = evaluateTelemetryFreshness({
         socketConnected,
         lastAt: d.receivedAt ?? null,
         periodMs: POSITION_PERIOD_MS,
         nowMs,
       });
+      const displayName = friendlyDroneName(d.deviceId);
+      // Alternate label offsets vertically so neighboring drone labels never overlap.
+      const offsetY = idx % 2 === 0 ? -22 : 24;
       upsertPoint(
         `drone:${d.deviceId}`,
         'drone',
         p.latitude,
         p.longitude,
-        `${d.deviceId} (${fresh.state})`,
+        `${displayName}`,
         '#38bdf8',
-        { label: d.deviceId, state: fresh.state, ageMs: fresh.ageMs },
+        { label: displayName, state: fresh.state, ageMs: fresh.ageMs },
+        offsetY,
       );
-    }
+    });
 
     for (const r of reports) {
       upsertPoint(
