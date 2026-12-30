@@ -1,11 +1,13 @@
 /**
- * Dedicated authenticated Socket.IO namespace (`/incidents`) for M1 roster and closure.
+ * Dedicated authenticated Socket.IO namespace (`/incidents`) for M1/M2/M4/M6.
  * Guests never receive unfiltered telemetry from the legacy `/` namespace.
  * @param {import('socket.io').Server} io
  * @param {() => ReturnType<import('./service.js').createIncidentService>} getService
  */
 export function attachIncidentSocket(io, getService) {
   const nsp = io.of('/incidents');
+  /** @type {Set<(info: { incidentId: string, participantId: string, role: string }) => void | Promise<void>>} */
+  const connectListeners = new Set();
 
   nsp.use(async (socket, next) => {
     try {
@@ -22,11 +24,55 @@ export function attachIncidentSocket(io, getService) {
   });
 
   nsp.on('connection', (socket) => {
-    const room = `incident:${socket.data.incidentId}`;
-    socket.join(room);
+    const { incidentId, participantId, role } = socket.data;
+    socket.join(`incident:${incidentId}`);
+    socket.join(`participant:${participantId}`);
+    for (const listener of connectListeners) {
+      Promise.resolve(listener({ incidentId, participantId, role })).catch((err) => {
+        console.error('[incidents/socket] onConnect listener error', err);
+      });
+    }
   });
 
   return {
+    /**
+     * Broadcasts an event to every authenticated member in an incident room.
+     * @param {string} incidentId
+     * @param {string} event
+     * @param {any} payload
+     */
+    emitToIncident(incidentId, event, payload) {
+      nsp.to(`incident:${incidentId}`).emit(event, payload);
+    },
+
+    /**
+     * Returns whether a participant currently has at least one live socket in `/incidents`.
+     * @param {string} incidentId
+     * @param {string} participantId
+     * @returns {boolean}
+     */
+    isParticipantConnected(incidentId, participantId) {
+      for (const socket of nsp.sockets.values()) {
+        if (
+          socket.connected &&
+          socket.data.incidentId === incidentId &&
+          socket.data.participantId === participantId
+        ) {
+          return true;
+        }
+      }
+      return false;
+    },
+
+    /**
+     * Subscribes to authenticated socket connections (including reconnects).
+     * @param {(info: { incidentId: string, participantId: string, role: string }) => void | Promise<void>} listener
+     */
+    onConnect(listener) {
+      connectListeners.add(listener);
+      return () => connectListeners.delete(listener);
+    },
+
     /**
      * Broadcasts updated participant roster to an incident room.
      * @param {string} incidentId

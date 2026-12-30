@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
 import { config } from '../../config';
+import { ReportForm, btnStyle, formatAge, inputStyle, upsertById } from './shared';
 
 const pageStyle = {
   minHeight: '100vh',
@@ -11,7 +12,7 @@ const pageStyle = {
 };
 
 const cardStyle = {
-  maxWidth: 520,
+  maxWidth: 640,
   margin: '0 auto',
   background: '#1e293b',
   borderRadius: 12,
@@ -19,31 +20,9 @@ const cardStyle = {
   boxShadow: '0 8px 24px rgba(0,0,0,0.3)',
 };
 
-const inputStyle = {
-  width: '100%',
-  boxSizing: 'border-box',
-  padding: '10px 12px',
-  borderRadius: 8,
-  border: '1px solid #334155',
-  background: '#0f172a',
-  color: '#f8fafc',
-  marginBottom: 12,
-  fontSize: 15,
-};
-
-const btnStyle = {
-  padding: '10px 16px',
-  borderRadius: 8,
-  border: 'none',
-  background: '#3b82f6',
-  color: '#fff',
-  fontWeight: 600,
-  cursor: 'pointer',
-  fontSize: 15,
-};
-
 /**
- * Operator page to create an incident, share the guest invite link, watch the live roster, and close it.
+ * Operator page to create an incident, share the invite link, view live roster/reports,
+ * send emergency instructions with Pending/Delivered/Acknowledged receipts, view timeline, and close.
  */
 export function OperatorPage() {
   const [name, setName] = useState('');
@@ -52,8 +31,30 @@ export function OperatorPage() {
   const [sessionToken, setSessionToken] = useState('');
   const [inviteToken, setInviteToken] = useState('');
   const [participants, setParticipants] = useState([]);
+  const [reports, setReports] = useState([]);
+  const [instructions, setInstructions] = useState([]);
+  const [timeline, setTimeline] = useState([]);
+  const [instructionBody, setInstructionBody] = useState('');
+  const [nowMs, setNowMs] = useState(Date.now());
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  async function loadRecovery(incidentId, token) {
+    const res = await fetch(`${config.apiUrl}/api/incidents/${incidentId}/recovery`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    setParticipants(data.participants ?? []);
+    setReports(data.reports ?? []);
+    setInstructions(data.instructions ?? []);
+    setTimeline(data.timeline ?? []);
+  }
 
   useEffect(() => {
     if (!incident || !sessionToken || incident.status !== 'active') return undefined;
@@ -61,10 +62,37 @@ export function OperatorPage() {
       auth: { sessionToken },
       transports: ['websocket'],
     });
+    socket.on('connect', () => {
+      void loadRecovery(incident.id, sessionToken);
+    });
     socket.on('incident:roster', (msg) => {
       if (msg?.incidentId === incident.id && Array.isArray(msg.participants)) {
         setParticipants(msg.participants);
       }
+    });
+    socket.on('incident:report', (report) => {
+      setReports((prev) => upsertById(prev, report));
+      void loadRecovery(incident.id, sessionToken);
+    });
+    socket.on('incident:instruction', (msg) => {
+      setInstructions((prev) => upsertById(prev, msg));
+      void loadRecovery(incident.id, sessionToken);
+    });
+    socket.on('incident:instruction_receipt', (rcpt) => {
+      setInstructions((prev) =>
+        prev.map((m) => {
+          if (m.id !== rcpt.messageId) return m;
+          return {
+            ...m,
+            receipts: (m.receipts ?? []).map((r) =>
+              r.participantId === rcpt.participantId
+                ? { ...r, deliveredAt: rcpt.deliveredAt, acknowledgedAt: rcpt.acknowledgedAt, status: rcpt.status }
+                : r,
+            ),
+          };
+        }),
+      );
+      if (rcpt.status === 'acknowledged') void loadRecovery(incident.id, sessionToken);
     });
     socket.on('incident:closed', () => {
       setIncident((prev) => (prev ? { ...prev, status: 'closed' } : prev));
@@ -93,6 +121,31 @@ export function OperatorPage() {
       setSessionToken(json.ownerSessionToken);
       setInviteToken(json.inviteToken);
       setParticipants([json.owner]);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleSendInstruction(e) {
+    e.preventDefault();
+    if (!incident || !instructionBody.trim()) return;
+    setError('');
+    setBusy(true);
+    try {
+      const res = await fetch(`${config.apiUrl}/api/incidents/${incident.id}/instructions`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({ body: instructionBody.trim() }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? `failed (${res.status})`);
+      setInstructionBody('');
+      setInstructions((prev) => upsertById(prev, json.instruction));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -158,21 +211,22 @@ export function OperatorPage() {
               </span>
             </p>
             {incident.status === 'active' && (
-              <div style={{ marginBottom: 16 }}>
+              <div style={{ marginBottom: 14 }}>
                 <label style={{ display: 'block', fontSize: 13, marginBottom: 4 }}>Guest invite link</label>
                 <input style={inputStyle} readOnly value={inviteUrl} onFocus={(e) => e.target.select()} />
               </div>
             )}
-            <h3 style={{ margin: '12px 0 8px', fontSize: 16 }}>Roster ({participants.length})</h3>
-            <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 16px' }}>
+
+            <h3 style={{ margin: '12px 0 6px', fontSize: 16 }}>Roster ({participants.length})</h3>
+            <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 14px' }}>
               {participants.map((p) => (
                 <li
                   key={p.id}
                   style={{
-                    padding: '8px 10px',
+                    padding: '6px 10px',
                     background: '#0f172a',
                     borderRadius: 6,
-                    marginBottom: 6,
+                    marginBottom: 4,
                     display: 'flex',
                     justifyContent: 'space-between',
                   }}
@@ -182,6 +236,88 @@ export function OperatorPage() {
                 </li>
               ))}
             </ul>
+
+            {incident.status === 'active' && (
+              <>
+                <h3 style={{ margin: '14px 0 6px', fontSize: 16 }}>Emergency Instruction</h3>
+                <form onSubmit={handleSendInstruction} style={{ marginBottom: 14 }}>
+                  <input
+                    style={inputStyle}
+                    value={instructionBody}
+                    onChange={(e) => setInstructionBody(e.target.value)}
+                    placeholder="e.g. Clear north gate immediately"
+                    required
+                  />
+                  <button style={{ ...btnStyle, background: '#ea580c' }} type="submit" disabled={busy}>
+                    Send to everyone
+                  </button>
+                </form>
+              </>
+            )}
+
+            <h3 style={{ margin: '14px 0 6px', fontSize: 16 }}>Instructions ({instructions.length})</h3>
+            {instructions.length === 0 ? (
+              <p style={{ color: '#94a3b8', fontSize: 13, marginTop: 0 }}>None sent yet.</p>
+            ) : (
+              instructions.map((m) => (
+                <div key={m.id} style={{ background: '#0f172a', borderRadius: 8, padding: 10, marginBottom: 8 }}>
+                  <div style={{ fontWeight: 600, marginBottom: 4 }}>{m.body}</div>
+                  <div style={{ fontSize: 12, color: '#94a3b8', marginBottom: 6 }}>
+                    Sent {formatAge(m.createdAt, nowMs)}
+                  </div>
+                  {(m.receipts ?? []).map((r) => (
+                    <div
+                      key={r.participantId}
+                      style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, padding: '2px 0' }}
+                    >
+                      <span>{r.displayName}</span>
+                      <span
+                        style={{
+                          textTransform: 'capitalize',
+                          color:
+                            r.status === 'acknowledged'
+                              ? '#4ade80'
+                              : r.status === 'delivered'
+                                ? '#38bdf8'
+                                : '#facc15',
+                        }}
+                      >
+                        {r.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ))
+            )}
+
+            <h3 style={{ margin: '14px 0 6px', fontSize: 16 }}>Point Reports ({reports.length})</h3>
+            {incident.status === 'active' && (
+              <ReportForm incidentId={incident.id} sessionToken={sessionToken} onError={setError} />
+            )}
+            <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 14px' }}>
+              {reports.map((r) => (
+                <li key={r.id} style={{ background: '#0f172a', borderRadius: 6, padding: '8px 10px', marginBottom: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <strong>{r.label}</strong>
+                    <span style={{ fontSize: 12, color: '#cbd5e1' }}>{r.status}</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: '#94a3b8' }}>
+                    {Number(r.latitude).toFixed(5)}, {Number(r.longitude).toFixed(5)} · {r.authorName} ·{' '}
+                    {formatAge(r.createdAt, nowMs)}
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            <h3 style={{ margin: '14px 0 6px', fontSize: 16 }}>Timeline ({timeline.length})</h3>
+            <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 16px', fontSize: 12, color: '#cbd5e1' }}>
+              {timeline.map((ev) => (
+                <li key={ev.id} style={{ padding: '3px 0', borderBottom: '1px solid #334155' }}>
+                  #{ev.sequence} <strong>{ev.eventType}</strong> · {formatAge(ev.occurredAt, nowMs)}
+                </li>
+              ))}
+            </ul>
+
             {incident.status === 'active' && (
               <button
                 style={{ ...btnStyle, background: '#dc2626' }}

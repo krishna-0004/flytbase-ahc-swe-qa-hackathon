@@ -1,10 +1,12 @@
 import {
   boolean,
+  doublePrecision,
   foreignKey,
   index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -156,5 +158,110 @@ export const incidentEvents = pgTable(
       .on(t.incidentId, t.actorId, t.requestId)
       .where(sql`${t.requestId} IS NOT NULL`),
     index('incident_events_incident_type_idx').on(t.incidentId, t.eventType),
+  ],
+);
+
+/**
+ * M2: incident point reports / map annotations.
+ */
+export const mapAnnotations = pgTable(
+  'map_annotations',
+  {
+    id: text('id').primaryKey(),
+    incidentId: text('incident_id')
+      .notNull()
+      .references(() => incidents.id, { onDelete: 'cascade' }),
+    label: text('label').notNull(),
+    status: text('status').notNull().default('open'),
+    latitude: doublePrecision('latitude').notNull(),
+    longitude: doublePrecision('longitude').notNull(),
+    authorParticipantId: text('author_participant_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    foreignKey({
+      columns: [t.incidentId, t.authorParticipantId],
+      foreignColumns: [participants.incidentId, participants.id],
+      name: 'map_annotations_author_scope_fk',
+    }),
+    index('map_annotations_incident_created_idx').on(t.incidentId, t.createdAt),
+  ],
+);
+
+/**
+ * M4: emergency instructions / messages scoped to an incident.
+ */
+export const messages = pgTable(
+  'messages',
+  {
+    id: text('id').primaryKey(),
+    incidentId: text('incident_id')
+      .notNull()
+      .references(() => incidents.id, { onDelete: 'cascade' }),
+    authorParticipantId: text('author_participant_id').notNull(),
+    body: text('body').notNull(),
+    priority: text('priority').notNull().default('emergency'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [
+    unique('messages_incident_id_uq').on(t.incidentId, t.id),
+    foreignKey({
+      columns: [t.incidentId, t.authorParticipantId],
+      foreignColumns: [participants.incidentId, participants.id],
+      name: 'messages_author_scope_fk',
+    }),
+    index('messages_incident_created_idx').on(t.incidentId, t.createdAt, t.id),
+  ],
+);
+
+/**
+ * M4: resolved recipient snapshot per message.
+ */
+export const messageRecipients = pgTable(
+  'message_recipients',
+  {
+    messageId: text('message_id').notNull(),
+    incidentId: text('incident_id').notNull(),
+    participantId: text('participant_id').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.messageId, t.participantId], name: 'message_recipients_pk' }),
+    foreignKey({
+      columns: [t.incidentId, t.messageId],
+      foreignColumns: [messages.incidentId, messages.id],
+      name: 'message_recipients_msg_scope_fk',
+    }),
+    foreignKey({
+      columns: [t.incidentId, t.participantId],
+      foreignColumns: [participants.incidentId, participants.id],
+      name: 'message_recipients_part_scope_fk',
+    }),
+  ],
+);
+
+/**
+ * M4: per-recipient delivery and acknowledgement timestamps.
+ */
+export const messageReceipts = pgTable(
+  'message_receipts',
+  {
+    messageId: text('message_id').notNull(),
+    incidentId: text('incident_id').notNull(),
+    participantId: text('participant_id').notNull(),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    acknowledgedAt: timestamp('acknowledged_at', { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.messageId, t.participantId], name: 'message_receipts_pk' }),
+    foreignKey({
+      columns: [t.incidentId, t.messageId],
+      foreignColumns: [messages.incidentId, messages.id],
+      name: 'message_receipts_msg_scope_fk',
+    }),
+    foreignKey({
+      columns: [t.incidentId, t.participantId],
+      foreignColumns: [participants.incidentId, participants.id],
+      name: 'message_receipts_part_scope_fk',
+    }),
   ],
 );

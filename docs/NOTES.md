@@ -17,3 +17,9 @@
 - Assumption: operator auth uses `x-operator-key` (`OPERATOR_KEY`, default `operator-secret`) for minimal local setup; join idempotency locks `incidents` `FOR UPDATE` + `requestId` dedup in `incident_events`.
 - Mistake/Fix: removed dead `getInvitationInfo` stub in `service.js` before committing.
 - Known limitation: legacy `/` socket and `/api/control/*` remain unauthenticated to keep the existing Cockpit unchanged.
+
+## M2 / M4 / M6 — Point reports, emergency instructions, recovery & timeline
+- Decision: added `0001_m2_m4.sql` (`map_annotations`, `messages`, `message_recipients`, `message_receipts`); reused `/incidents` socket auth via shared `incidentRuntime` handle injected from `app.js`.
+- Decision: `communication` marks `delivered_at` immediately for connected guests and on reconnect via `onSocketConnect`; `ack` updates only where `acknowledged_at IS NULL` so duplicate acks emit one event.
+- Assumption: guests receive missed instructions once via `GET /api/incidents/:id/recovery` on every socket `connect`, deduplicated by `id` in React state via `upsertById`.
+- Verified: `npm test` 37/37, `npm run build -w frontend`, `npm run test:db -w backend` 6/6 (offline delivery, duplicate ack dedup, non-member 401/403, closed-incident write block).

@@ -79,7 +79,8 @@ export function createApp(opts) {
     const clock = opts.clock ?? (() => Date.now());
     const withTransaction = opts.db ? createTransactionRunner(opts.db) : null;
     const eventWriter = opts.eventWriter ?? createEventWriter({ clock });
-    registerModules({ app, io: hub.io, publish: hub.publish, sim, video, retained, faults, db: opts.db ?? null, withTransaction, eventWriter, clock, operatorKey: opts.operatorKey });
+    const incidentRuntime = {};
+    registerModules({ app, io: hub.io, publish: hub.publish, sim, video, retained, faults, db: opts.db ?? null, withTransaction, eventWriter, clock, operatorKey: opts.operatorKey, incidentRuntime });
     app.get('/dashboard', (_req, res) => res.sendFile(join(publicDir, 'dashboard.html')));
     app.use('/dashboard', express.static(publicDir));
     app.get('/', (_req, res) => res.redirect('/dashboard'));

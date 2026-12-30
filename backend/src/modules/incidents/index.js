@@ -4,6 +4,17 @@ import { createIncidentRouter } from './router.js';
 import { attachIncidentSocket } from './socket.js';
 
 /**
+ * Reads a session token from Authorization Bearer header or x-session-token.
+ * @param {import('express').Request} req
+ * @returns {string}
+ */
+export function readSessionToken(req) {
+  const auth = req.get('authorization');
+  if (auth && auth.toLowerCase().startsWith('bearer ')) return auth.slice(7).trim();
+  return req.get('x-session-token')?.trim() ?? '';
+}
+
+/**
  * Incident and access management module (roles, incident lifecycle, and permitted roster).
  * @param {object} deps Injected backend dependencies.
  */
@@ -24,6 +35,18 @@ export function register(deps) {
     onRosterChange: (incidentId, participants) => incidentSocket.emitRoster(incidentId, participants),
     onIncidentClosed: (incidentId) => incidentSocket.disconnectIncident(incidentId),
   });
+
+  if (deps.incidentRuntime) {
+    Object.assign(deps.incidentRuntime, {
+      authenticateSession: (token) => service.authenticateSession(token),
+      readSessionToken,
+      listParticipants: (incidentId) => repo.listParticipants(incidentId),
+      emitToIncident: (incidentId, event, payload) => incidentSocket.emitToIncident(incidentId, event, payload),
+      isParticipantConnected: (incidentId, participantId) =>
+        incidentSocket.isParticipantConnected(incidentId, participantId),
+      onSocketConnect: (listener) => incidentSocket.onConnect(listener),
+    });
+  }
 
   deps.app.use('/api', createIncidentRouter(service, { operatorKey: deps.operatorKey ?? 'operator-secret' }));
 }

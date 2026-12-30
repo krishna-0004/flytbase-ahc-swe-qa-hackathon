@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import { config } from '../../config';
+import { ReportForm, btnStyle, formatAge, inputStyle, upsertById } from './shared';
 
 const pageStyle = {
   minHeight: '100vh',
   background: '#0f172a',
   color: '#f8fafc',
   fontFamily: 'system-ui, sans-serif',
-  padding: '20px 14px',
+  padding: '16px 12px',
 };
 
 const cardStyle = {
@@ -16,31 +17,7 @@ const cardStyle = {
   margin: '0 auto',
   background: '#1e293b',
   borderRadius: 12,
-  padding: 20,
-};
-
-const inputStyle = {
-  width: '100%',
-  boxSizing: 'border-box',
-  padding: '12px',
-  borderRadius: 8,
-  border: '1px solid #334155',
-  background: '#0f172a',
-  color: '#f8fafc',
-  marginBottom: 12,
-  fontSize: 16,
-};
-
-const btnStyle = {
-  width: '100%',
-  padding: '12px',
-  borderRadius: 8,
-  border: 'none',
-  background: '#22c55e',
-  color: '#052e16',
-  fontWeight: 700,
-  cursor: 'pointer',
-  fontSize: 16,
+  padding: 18,
 };
 
 function makeRequestId() {
@@ -50,17 +27,27 @@ function makeRequestId() {
 }
 
 /**
- * Phone-sized guest join page for an incident invitation link.
+ * Phone-sized guest page: join by invite, see pinned emergency instructions until acknowledged,
+ * submit and view live point reports with age, and recover state on reconnect.
  */
 export function JoinPage() {
   const { token } = useParams();
   const [inviteInfo, setInviteInfo] = useState(null);
   const [displayName, setDisplayName] = useState('');
   const [joined, setJoined] = useState(null);
+  const [reports, setReports] = useState([]);
+  const [instructions, setInstructions] = useState([]);
+  const [timeline, setTimeline] = useState([]);
   const [closed, setClosed] = useState(false);
+  const [nowMs, setNowMs] = useState(Date.now());
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const requestIdRef = useRef(makeRequestId());
+
+  useEffect(() => {
+    const t = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
 
   useEffect(() => {
     if (!token) return;
@@ -73,11 +60,48 @@ export function JoinPage() {
       .catch((err) => setError(err.message));
   }, [token]);
 
+  async function loadRecovery(incidentId, sessionToken) {
+    const res = await fetch(`${config.apiUrl}/api/incidents/${incidentId}/recovery`, {
+      headers: { authorization: `Bearer ${sessionToken}` },
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    setReports(data.reports ?? []);
+    setInstructions(data.instructions ?? []);
+    setTimeline(data.timeline ?? []);
+  }
+
   useEffect(() => {
-    if (!joined?.sessionToken) return undefined;
+    if (!joined?.sessionToken || !joined?.incident?.id) return undefined;
     const socket = io(`${config.apiUrl}/incidents`, {
       auth: { sessionToken: joined.sessionToken },
       transports: ['websocket'],
+    });
+    socket.on('connect', () => {
+      void loadRecovery(joined.incident.id, joined.sessionToken);
+    });
+    socket.on('incident:report', (report) => {
+      setReports((prev) => upsertById(prev, report));
+      void loadRecovery(joined.incident.id, joined.sessionToken);
+    });
+    socket.on('incident:instruction', (msg) => {
+      setInstructions((prev) => upsertById(prev, msg));
+      void loadRecovery(joined.incident.id, joined.sessionToken);
+    });
+    socket.on('incident:instruction_receipt', (rcpt) => {
+      setInstructions((prev) =>
+        prev.map((m) => {
+          if (m.id !== rcpt.messageId) return m;
+          return {
+            ...m,
+            receipts: (m.receipts ?? []).map((r) =>
+              r.participantId === rcpt.participantId
+                ? { ...r, deliveredAt: rcpt.deliveredAt, acknowledgedAt: rcpt.acknowledgedAt, status: rcpt.status }
+                : r,
+            ),
+          };
+        }),
+      );
     });
     socket.on('incident:closed', () => {
       setClosed(true);
@@ -88,7 +112,7 @@ export function JoinPage() {
     return () => {
       socket.disconnect();
     };
-  }, [joined?.sessionToken]);
+  }, [joined?.sessionToken, joined?.incident?.id]);
 
   async function handleJoin(e) {
     e.preventDefault();
@@ -114,6 +138,45 @@ export function JoinPage() {
     }
   }
 
+  async function handleAck(messageId) {
+    if (!joined) return;
+    setError('');
+    try {
+      const res = await fetch(
+        `${config.apiUrl}/api/incidents/${joined.incident.id}/instructions/${messageId}/ack`,
+        {
+          method: 'POST',
+          headers: { authorization: `Bearer ${joined.sessionToken}` },
+        },
+      );
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error ?? `ack failed (${res.status})`);
+      setInstructions((prev) =>
+        prev.map((m) =>
+          m.id === messageId
+            ? {
+                ...m,
+                receipts: (m.receipts ?? []).map((r) =>
+                  r.participantId === joined.participant.id
+                    ? { ...r, ...json.receipt, status: 'acknowledged' }
+                    : r,
+                ),
+              }
+            : m,
+        ),
+      );
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  const unacked = joined
+    ? instructions.filter((m) => {
+        const mine = (m.receipts ?? []).find((r) => r.participantId === joined.participant.id);
+        return mine && mine.status !== 'acknowledged';
+      })
+    : [];
+
   return (
     <div style={pageStyle}>
       <div style={cardStyle}>
@@ -124,10 +187,62 @@ export function JoinPage() {
           <p style={{ color: '#f87171' }}>This incident has been closed. Your access has ended.</p>
         ) : joined ? (
           <div>
-            <p style={{ color: '#4ade80', marginTop: 0 }}>
-              Joined <strong>{joined.incident?.name}</strong> as <strong>{joined.participant?.displayName}</strong>.
+            {unacked.map((m) => (
+              <div
+                key={m.id}
+                style={{
+                  position: 'sticky',
+                  top: 8,
+                  zIndex: 10,
+                  background: '#991b1b',
+                  border: '1px solid #f87171',
+                  borderRadius: 10,
+                  padding: 12,
+                  marginBottom: 12,
+                }}
+              >
+                <div style={{ fontSize: 12, fontWeight: 700, color: '#fecaca' }}>EMERGENCY INSTRUCTION</div>
+                <div style={{ margin: '4px 0 8px', fontWeight: 600 }}>{m.body}</div>
+                <button
+                  type="button"
+                  style={{ ...btnStyle, width: '100%', background: '#fef08a', color: '#422006' }}
+                  onClick={() => handleAck(m.id)}
+                >
+                  Acknowledge
+                </button>
+              </div>
+            ))}
+
+            <p style={{ color: '#4ade80', marginTop: 0, fontSize: 14 }}>
+              <strong>{joined.incident?.name}</strong> · Joined as <strong>{joined.participant?.displayName}</strong>
             </p>
-            <p style={{ color: '#94a3b8', fontSize: 14 }}>Stay on this page while the incident is active.</p>
+
+            <h3 style={{ margin: '12px 0 6px', fontSize: 15 }}>Add Point Report</h3>
+            <ReportForm incidentId={joined.incident.id} sessionToken={joined.sessionToken} onError={setError} />
+
+            <h3 style={{ margin: '12px 0 6px', fontSize: 15 }}>Live Reports ({reports.length})</h3>
+            <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 14px' }}>
+              {reports.map((r) => (
+                <li key={r.id} style={{ background: '#0f172a', borderRadius: 6, padding: '8px 10px', marginBottom: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <strong>{r.label}</strong>
+                    <span style={{ fontSize: 12, color: '#cbd5e1' }}>{r.status}</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: '#94a3b8' }}>
+                    {Number(r.latitude).toFixed(5)}, {Number(r.longitude).toFixed(5)} · {formatAge(r.createdAt, nowMs)}
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            <h3 style={{ margin: '12px 0 6px', fontSize: 15 }}>Timeline ({timeline.length})</h3>
+            <ul style={{ listStyle: 'none', padding: 0, margin: 0, fontSize: 12, color: '#cbd5e1' }}>
+              {timeline.map((ev) => (
+                <li key={ev.id} style={{ padding: '3px 0', borderBottom: '1px solid #334155' }}>
+                  #{ev.sequence} <strong>{ev.eventType}</strong> · {formatAge(ev.occurredAt, nowMs)}
+                </li>
+              ))}
+            </ul>
           </div>
         ) : inviteInfo ? (
           <form onSubmit={handleJoin}>
@@ -142,7 +257,7 @@ export function JoinPage() {
               placeholder="Enter your name"
               required
             />
-            <button style={btnStyle} type="submit" disabled={busy}>
+            <button style={{ ...btnStyle, width: '100%', background: '#22c55e', color: '#052e16' }} type="submit" disabled={busy}>
               {busy ? 'Joining…' : 'Join incident'}
             </button>
           </form>
