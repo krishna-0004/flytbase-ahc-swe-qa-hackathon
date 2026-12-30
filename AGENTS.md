@@ -77,3 +77,13 @@ Ports: cockpit 4010, backend 4000, WHEP 8889, RTSP 8554, WebRTC media 8189.
 - `docker-compose.override.yml` is auto-loaded: it switches the frontend to the Vite dev target on port 4010 and adds `develop.watch` rules. `docker compose -f docker-compose.yml ...` skips it.
 - In dev mode the frontend reads `frontend/public/config.js` (localhost URLs); the `API_URL`/`WHEP_URL` env vars only apply to the nginx image.
 - Map tiles need internet. Everything else is local.
+
+## Rules
+
+- One folder per module; other modules use only its index.js.
+- Each module exports register(deps); adding one = new folder + one registry line.
+- Layers: transport → service → domain. SQL only in repositories.
+- DB, clock, media and event writer are injected.
+- SOLID, DRY, KISS, YAGNI. No speculative code.
+- Zod validates all external input; JSDoc on public interfaces.
+- Keep existing public APIs, topics and behaviour.
