@@ -1,0 +1,18 @@
+{
+  "name": "cockpit-independent-qa",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "test:l1": "playwright test tests/l1.spec.js",
+    "test:l2": "playwright test tests/l2.spec.js",
+    "test:l3": "playwright test tests/l3.spec.js"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.1"
+  },
+  "dependencies": {
+    "flytbase-ahc-swe-qa-hackathon": "file:.."
+  }
+}
