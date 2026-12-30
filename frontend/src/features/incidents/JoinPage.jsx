@@ -7,6 +7,7 @@ import {
   ReportForm,
   btnStyle,
   formatAge,
+  formatElapsed,
   inputStyle,
   mergeDronePositionIfNewer,
   mergeLocationIfNewer,
@@ -284,7 +285,9 @@ export function JoinPage() {
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
               <p style={{ color: '#4ade80', margin: 0, fontSize: 14 }}>
-                <strong>{joined.incident?.name}</strong> · Joined as <strong>{joined.participant?.displayName}</strong>
+                <strong>{joined.incident?.name}</strong> ({joined.incident?.status ?? 'active'} ·{' '}
+                {formatElapsed(joined.incident?.startedAt, joined.incident?.endedAt, nowMs)} ·{' '}
+                {socketConnected ? 'Live' : 'Disconnected'}) · Joined as <strong>{joined.participant?.displayName}</strong>
                 {joined.participant?.team ? ` (${joined.participant.team})` : ''}
               </p>
               <button

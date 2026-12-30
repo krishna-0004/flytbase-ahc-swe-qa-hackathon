@@ -244,14 +244,20 @@ export function SharedIncidentMap({
     }
 
     for (const loc of Object.values(participantLocations)) {
+      const fresh = evaluateTelemetryFreshness({
+        socketConnected,
+        lastAt: loc.capturedAt ? Date.parse(loc.capturedAt) : null,
+        periodMs: 30_000,
+        nowMs,
+      });
       upsertPoint(
         `participant:${loc.participantId}`,
         'participant',
         Number(loc.latitude),
         Number(loc.longitude),
-        loc.displayName ?? 'Participant',
+        `${loc.displayName ?? 'Participant'} (${fresh.state})`,
         '#a78bfa',
-        { label: loc.displayName ?? 'Participant', capturedAt: loc.capturedAt },
+        { label: loc.displayName ?? 'Participant', capturedAt: loc.capturedAt, state: fresh.state, ageMs: fresh.ageMs },
       );
     }
 

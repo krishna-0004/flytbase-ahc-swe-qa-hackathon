@@ -38,6 +38,25 @@ export function formatAge(iso, nowMs) {
 }
 
 /**
+ * Formats incident running time (`MM:SS` or `HH:MM:SS`) from start until end (or now).
+ * @param {string | undefined} startedAt
+ * @param {string | null | undefined} endedAt
+ * @param {number} nowMs
+ */
+export function formatElapsed(startedAt, endedAt, nowMs) {
+  if (!startedAt) return '00:00';
+  const start = Date.parse(startedAt);
+  const end = endedAt ? Date.parse(endedAt) : nowMs;
+  const totalSec = Math.max(0, Math.floor((end - start) / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const mm = String(m).padStart(2, '0');
+  const ss = String(s).padStart(2, '0');
+  return h > 0 ? `${String(h).padStart(2, '0')}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/**
  * Upserts an item by `id` so live pushes and recovery snapshots never duplicate entries.
  * @param {any[]} list
  * @param {any} item

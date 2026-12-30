@@ -1,11 +1,9 @@
 import { Router } from 'express';
-import { parseTopic, topic } from '@cockpit/protocol';
-
-const ALLOWED_ATTRIBUTES = new Set(['battery', 'global_position', 'video']);
+import { DRONE_ATTRIBUTES, parseTopic, topic } from '@cockpit/protocol';
 
 /**
  * Drone and telemetry management module (fleet state, telemetry feeds, and media status).
- * Streams only battery, global_position, and video to authenticated `/incidents` sockets.
+ * Relays drone telemetry attributes (including new/unknown fields) to authenticated `/incidents` sockets.
  * @param {object} deps Injected backend dependencies.
  */
 export function register(deps) {
@@ -18,7 +16,7 @@ export function register(deps) {
 
   deps.incidentRuntime.onPublish = (msg) => {
     const parsed = parseTopic(msg.topic);
-    if (!parsed || !ALLOWED_ATTRIBUTES.has(parsed.attribute)) return;
+    if (!parsed || !parsed.deviceId.startsWith('drone-')) return;
     let payload = msg.payload;
     // Switchable defect (BUG=B): drone-1 reports drone-2's position while keeping its own label.
     if (process.env.BUG === 'B' && parsed.deviceId === 'drone-1' && parsed.attribute === 'global_position') {
@@ -46,13 +44,14 @@ export function register(deps) {
       const devices = await deps.sim.devices();
       const drones = devices
         .filter((d) => d.type === 'drone')
-        .map((d) => ({
-          id: d.id,
-          name: d.name,
-          battery: deps.retained.get(topic(orgId, d.id, 'battery')) ?? null,
-          global_position: deps.retained.get(topic(orgId, d.id, 'global_position')) ?? null,
-          video: deps.retained.get(topic(orgId, d.id, 'video')) ?? null,
-        }));
+        .map((d) => {
+          const entry = { id: d.id, name: d.name };
+          for (const attr of DRONE_ATTRIBUTES) {
+            if (attr === 'alerts') continue;
+            entry[attr] = deps.retained.get(topic(orgId, d.id, attr)) ?? null;
+          }
+          return entry;
+        });
       return res.json({ drones });
     } catch (err) {
       return res.status(502).json({ error: err.message });

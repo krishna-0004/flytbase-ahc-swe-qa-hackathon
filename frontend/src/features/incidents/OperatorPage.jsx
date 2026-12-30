@@ -6,6 +6,7 @@ import {
   ReportForm,
   btnStyle,
   formatAge,
+  formatElapsed,
   inputStyle,
   mergeDronePositionIfNewer,
   mergeLocationIfNewer,
@@ -283,6 +284,10 @@ export function OperatorPage() {
               <strong>{incident.name}</strong> —{' '}
               <span style={{ color: incident.status === 'active' ? '#4ade80' : '#f87171' }}>
                 {incident.status}
+              </span>{' '}
+              <span style={{ color: '#94a3b8', fontSize: 13 }}>
+                · {formatElapsed(incident.startedAt, incident.endedAt, nowMs)} ·{' '}
+                {socketConnected ? 'Live' : 'Disconnected'}
               </span>
             </p>
             {incident.status === 'active' && (

@@ -4,6 +4,8 @@ import {
   evaluateVideoFreshness,
   formatAgeMs,
 } from './freshness';
+import { formatElapsed } from './shared';
+import { extractExtraTelemetryFields } from './DronePanel';
 
 describe('freshness rules', () => {
   it('evaluates telemetry states using 2xT and 5xT thresholds', () => {
@@ -42,5 +44,22 @@ describe('freshness rules', () => {
     expect(formatAgeMs(1200)).toBe('1.2s ago');
     expect(formatAgeMs(12000)).toBe('12s ago');
     expect(formatAgeMs(125000)).toBe('2m ago');
+  });
+
+  it('formats incident elapsed time accurately while active and stopped at closure', () => {
+    const start = '2026-12-30T10:00:00.000Z';
+    expect(formatElapsed(start, null, Date.parse('2026-12-30T10:02:05.000Z'))).toBe('02:05');
+    expect(formatElapsed(start, '2026-12-30T11:01:02.000Z', Date.parse('2026-12-30T12:00:00.000Z'))).toBe('01:01:02');
+  });
+
+  it('extracts unknown telemetry fields generically including link_quality', () => {
+    const extras = extractExtraTelemetryFields({
+      heartbeat: { payload: { connected: true, system_time: 1, device_heartbeat_timestamp: 1, link_quality: 94 } },
+      custom_sensor: { payload: 'OK' },
+    });
+    expect(extras).toEqual([
+      { key: 'heartbeat.link_quality', value: '94' },
+      { key: 'custom_sensor', value: 'OK' },
+    ]);
   });
 });

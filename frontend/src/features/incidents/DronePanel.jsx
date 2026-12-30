@@ -9,6 +9,54 @@ import {
 
 const BATTERY_PERIOD_MS = 1000;
 const POSITION_PERIOD_MS = 500;
+const KNOWN_FIELDS = new Set([
+  'connected',
+  'system_time',
+  'device_heartbeat_timestamp',
+  'percent',
+  'voltage',
+  'temperature',
+  'remaining_flight_time',
+  'flight_status',
+  'mode',
+  'in_air',
+  'armed',
+  'position',
+  'speed',
+  'home_position',
+  'timestamp',
+  'roll',
+  'pitch',
+  'yaw',
+  'enabled',
+  'url',
+]);
+
+/**
+ * Extracts unknown primitive fields across telemetry attributes for generic display.
+ * @param {Record<string, any>} droneTelemetry
+ * @returns {Array<{ key: string, value: string }>}
+ */
+export function extractExtraTelemetryFields(droneTelemetry = {}) {
+  const out = [];
+  for (const [attr, entry] of Object.entries(droneTelemetry)) {
+    if (attr === 'video' || attr === 'alerts' || !entry) continue;
+    const payload = entry.payload ?? entry;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      if (!['battery', 'global_position', 'heartbeat', 'flight_status', 'attitude'].includes(attr)) {
+        out.push({ key: attr, value: String(payload) });
+      }
+      continue;
+    }
+    for (const [k, v] of Object.entries(payload)) {
+      if (KNOWN_FIELDS.has(k)) continue;
+      if (v !== null && (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean')) {
+        out.push({ key: `${attr}.${k}`, value: String(v) });
+      }
+    }
+  }
+  return out;
+}
 
 const STATE_COLOR = {
   Live: '#4ade80',
@@ -61,13 +109,13 @@ export function DronePanel({ incidentId, sessionToken, socket, socketConnected }
         setTelemetry((prev) => {
           const next = { ...prev };
           for (const d of data.drones) {
-            next[d.id] = {
-              battery: d.battery ? { payload: d.battery, at: now } : prev[d.id]?.battery ?? null,
-              global_position: d.global_position
-                ? { payload: d.global_position, at: now }
-                : prev[d.id]?.global_position ?? null,
-              video: d.video ?? prev[d.id]?.video ?? null,
-            };
+            const cur = { ...(prev[d.id] ?? {}) };
+            for (const [k, v] of Object.entries(d)) {
+              if (k === 'id' || k === 'name' || v == null) continue;
+              if (k === 'video') cur.video = v;
+              else cur[k] = { payload: v, at: now };
+            }
+            next[d.id] = cur;
           }
           return next;
         });
@@ -85,6 +133,10 @@ export function DronePanel({ incidentId, sessionToken, socket, socketConnected }
         const cur = prev[msg.deviceId] ?? {};
         if (msg.attribute === 'video') {
           return { ...prev, [msg.deviceId]: { ...cur, video: msg.payload } };
+        }
+        if (msg.attribute === 'alerts') {
+          const prevAlerts = Array.isArray(cur.alerts) ? cur.alerts : [];
+          return { ...prev, [msg.deviceId]: { ...cur, alerts: [...prevAlerts.slice(-4), msg.payload] } };
         }
         return {
           ...prev,
@@ -166,6 +218,9 @@ export function DronePanel({ incidentId, sessionToken, socket, socketConnected }
 
   const bat = current.battery?.payload;
   const pos = current.global_position?.payload?.position;
+  const flight = current.flight_status?.payload;
+  const warnings = Array.isArray(current.alerts) ? current.alerts : [];
+  const extraFields = extractExtraTelemetryFields(current);
 
   return (
     <div style={{ background: '#0f172a', borderRadius: 10, padding: 12, marginBottom: 14 }}>
@@ -213,6 +268,24 @@ export function DronePanel({ incidentId, sessionToken, socket, socketConnected }
           </span>
           <StateBadge label="State" state={positionFresh.state} ageMs={positionFresh.ageMs} />
         </div>
+        <div style={{ fontSize: 13 }}>
+          Flight: <strong>{flight?.flight_status ?? '—'}</strong>
+        </div>
+        {warnings.length > 0 && (
+          <div style={{ fontSize: 12, color: '#facc15' }}>
+            Warnings: {warnings.map((w) => w.message ?? w.code).join(' · ')}
+          </div>
+        )}
+        {extraFields.length > 0 && (
+          <div style={{ fontSize: 12, color: '#cbd5e1', borderTop: '1px solid #1e293b', paddingTop: 4 }}>
+            {extraFields.map((f) => (
+              <div key={f.key} style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: '#94a3b8' }}>{f.key}</span>
+                <span>{f.value}</span>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

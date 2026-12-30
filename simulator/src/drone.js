@@ -141,7 +141,13 @@ export class Drone {
         this.pendingAlerts = [];
     }
     heartbeat(now = Date.now()) {
-        return { connected: true, system_time: now, device_heartbeat_timestamp: now };
+        const away = distanceM(this.home, { latitude: this.latitude, longitude: this.longitude });
+        return {
+            connected: true,
+            system_time: now,
+            device_heartbeat_timestamp: now,
+            link_quality: Math.max(0, Math.round(100 - away / 50)),
+        };
     }
     globalPosition(now = Date.now()) {
         return {
