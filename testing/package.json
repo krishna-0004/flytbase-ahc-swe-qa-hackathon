@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "test": "playwright test",
+    "qa": "node scripts/run-and-report.js",
     "test:l1": "playwright test tests/l1.spec.js",
     "test:l2": "playwright test tests/l2.spec.js",
     "test:l3": "playwright test tests/l3.spec.js"
