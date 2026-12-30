@@ -20,7 +20,9 @@ test('L5: late joiner sees existing reports, instructions, and event timeline', 
     await ownerPage.getByPlaceholder('Latitude').fill('18.5615');
     await ownerPage.getByPlaceholder('Longitude').fill('73.6948');
     await ownerPage.getByRole('button', { name: 'Add report' }).click();
-    await expect(ownerPage.locator('li', { hasText: reportLabel })).toHaveCount(1, { timeout: 10_000 });
+    await expect(ownerPage.getByRole('heading', { name: 'Point Reports (1)' })).toBeVisible({ timeout: 10_000 });
+    const ownerReportsList = ownerPage.getByRole('heading', { name: /^Point Reports/ }).locator('xpath=following-sibling::ul[1]');
+    await expect(ownerReportsList.getByRole('listitem').filter({ hasText: reportLabel })).toHaveCount(1, { timeout: 10_000 });
 
     // Owner sends an instruction BEFORE late joiner arrives
     const instructionText = `Check sector ${Date.now()}`;

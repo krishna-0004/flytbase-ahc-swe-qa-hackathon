@@ -63,10 +63,10 @@ test('L10: private and team messages never leak, and Leave ends guest access', a
 
     // Fire Alpha voluntarily leaves -> access ends & owner distinguishes left
     await fire.getByRole('button', { name: 'Leave' }).click();
-    await expect(fire.getByText(/left|access.*ended|closed/i)).toBeVisible({ timeout: 10_000 });
+    await expect(fire.getByRole('heading', { name: 'Access Ended' })).toBeVisible({ timeout: 10_000 });
     await expect(fire.getByRole('button', { name: 'Acknowledge' })).toHaveCount(0);
     await expect(
-      owner.getByRole('listitem').filter({ hasText: 'Fire Alpha' }).getByText(/left/i),
+      owner.getByRole('listitem').filter({ hasText: 'Fire Alpha' }).getByText('Left', { exact: true }),
     ).toBeVisible({ timeout: 10_000 });
   } finally {
     await ownerCtx.close();
