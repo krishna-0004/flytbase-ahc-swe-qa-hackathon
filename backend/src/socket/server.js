@@ -10,7 +10,10 @@ export function attachSocket(httpServer, deps) {
             return;
         if (!msg.topic.endsWith('/alerts'))
             deps.retained.set(msg.topic, msg.payload);
-        const emit = () => io.of('/').to(msg.topic).emit(msg.topic, msg.payload);
+        const emit = () => {
+            io.of('/').to(msg.topic).emit(msg.topic, msg.payload);
+            deps.onPublish?.(msg);
+        };
         const delay = f?.delayFor() ?? 0;
         if (delay > 0)
             setTimeout(emit, delay);

@@ -23,3 +23,9 @@
 - Decision: `communication` marks `delivered_at` immediately for connected guests and on reconnect via `onSocketConnect`; `ack` updates only where `acknowledged_at IS NULL` so duplicate acks emit one event.
 - Assumption: guests receive missed instructions once via `GET /api/incidents/:id/recovery` on every socket `connect`, deduplicated by `id` in React state via `upsertById`.
 - Verified: `npm test` 37/37, `npm run build -w frontend`, `npm run test:db -w backend` 6/6 (offline delivery, duplicate ack dedup, non-member 401/403, closed-incident write block).
+
+## M3 — Drone picker, video/telemetry freshness, fault checks
+- Decision: pure freshness rules in `frontend/src/features/incidents/freshness.js` (5 states: `Live`, `Delayed`, `Stale`, `Disconnected`, `Unavailable`). Video uses `requestVideoFrameCallback` (`>2s` Delayed, `>5s` Stale); telemetry uses `2×T`/`5×T` (`battery` T=1s, `position` T=0.5s).
+- Decision: `backend/src/modules/drones/index.js` forwards only `battery`, `global_position`, and `video` to authenticated `/incidents` sockets via `onPublish` hook in `socket/server.js`. Switching drones resets `video.srcObject = null`, calls `load()`, and stops prior WHEP session immediately.
+- Limitation: MediaMTX WHEP video streams (`:8889/{droneId}/whep`) are **unprotected** (no per-incident/session auth on media server); anyone who knows the URL can view them.
+- Verified: `npm test` 40/40 (incl. 3 freshness tests), `npm run build -w frontend`, and live Docker fault cycle (`video-freeze`, `socket-delay`, `sim-offline` → cleared back to `simulator: connected`, `faults: []`).

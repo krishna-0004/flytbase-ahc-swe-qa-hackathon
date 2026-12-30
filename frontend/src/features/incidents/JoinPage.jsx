@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { io } from 'socket.io-client';
 import { config } from '../../config';
 import { ReportForm, btnStyle, formatAge, inputStyle, upsertById } from './shared';
+import { DronePanel } from './DronePanel';
 
 const pageStyle = {
   minHeight: '100vh',
@@ -40,6 +41,8 @@ export function JoinPage() {
   const [timeline, setTimeline] = useState([]);
   const [closed, setClosed] = useState(false);
   const [nowMs, setNowMs] = useState(Date.now());
+  const [socketObj, setSocketObj] = useState(null);
+  const [socketConnected, setSocketConnected] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const requestIdRef = useRef(makeRequestId());
@@ -77,7 +80,9 @@ export function JoinPage() {
       auth: { sessionToken: joined.sessionToken },
       transports: ['websocket'],
     });
+    setSocketObj(socket);
     socket.on('connect', () => {
+      setSocketConnected(true);
       void loadRecovery(joined.incident.id, joined.sessionToken);
     });
     socket.on('incident:report', (report) => {
@@ -107,9 +112,12 @@ export function JoinPage() {
       setClosed(true);
     });
     socket.on('disconnect', (reason) => {
+      setSocketConnected(false);
       if (reason === 'io server disconnect') setClosed(true);
     });
     return () => {
+      setSocketConnected(false);
+      setSocketObj(null);
       socket.disconnect();
     };
   }, [joined?.sessionToken, joined?.incident?.id]);
@@ -216,6 +224,13 @@ export function JoinPage() {
             <p style={{ color: '#4ade80', marginTop: 0, fontSize: 14 }}>
               <strong>{joined.incident?.name}</strong> · Joined as <strong>{joined.participant?.displayName}</strong>
             </p>
+
+            <DronePanel
+              incidentId={joined.incident.id}
+              sessionToken={joined.sessionToken}
+              socket={socketObj}
+              socketConnected={socketConnected}
+            />
 
             <h3 style={{ margin: '12px 0 6px', fontSize: 15 }}>Add Point Report</h3>
             <ReportForm incidentId={joined.incident.id} sessionToken={joined.sessionToken} onError={setError} />

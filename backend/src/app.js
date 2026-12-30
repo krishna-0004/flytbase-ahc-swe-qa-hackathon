@@ -20,6 +20,7 @@ export function createApp(opts) {
     const startedAt = Date.now();
     let simConnected = false;
     let faults;
+    const incidentRuntime = {};
     const hub = attachSocket(httpServer, {
         simSharedSecret: opts.simSharedSecret,
         corsOrigin: opts.corsOrigin,
@@ -36,6 +37,7 @@ export function createApp(opts) {
             simConnected = connected;
         },
         faults: () => faults,
+        onPublish: (msg) => incidentRuntime.onPublish?.(msg),
     });
     const video = new VideoController({
         apiUrl: opts.videoApiUrl,
@@ -79,8 +81,7 @@ export function createApp(opts) {
     const clock = opts.clock ?? (() => Date.now());
     const withTransaction = opts.db ? createTransactionRunner(opts.db) : null;
     const eventWriter = opts.eventWriter ?? createEventWriter({ clock });
-    const incidentRuntime = {};
-    registerModules({ app, io: hub.io, publish: hub.publish, sim, video, retained, faults, db: opts.db ?? null, withTransaction, eventWriter, clock, operatorKey: opts.operatorKey, incidentRuntime });
+    registerModules({ app, io: hub.io, publish: hub.publish, sim, video, retained, faults, db: opts.db ?? null, withTransaction, eventWriter, clock, operatorKey: opts.operatorKey, orgId: opts.orgId, incidentRuntime });
     app.get('/dashboard', (_req, res) => res.sendFile(join(publicDir, 'dashboard.html')));
     app.use('/dashboard', express.static(publicDir));
     app.get('/', (_req, res) => res.redirect('/dashboard'));

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
 import { config } from '../../config';
 import { ReportForm, btnStyle, formatAge, inputStyle, upsertById } from './shared';
+import { DronePanel } from './DronePanel';
 
 const pageStyle = {
   minHeight: '100vh',
@@ -36,6 +37,8 @@ export function OperatorPage() {
   const [timeline, setTimeline] = useState([]);
   const [instructionBody, setInstructionBody] = useState('');
   const [nowMs, setNowMs] = useState(Date.now());
+  const [socketObj, setSocketObj] = useState(null);
+  const [socketConnected, setSocketConnected] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -62,9 +65,12 @@ export function OperatorPage() {
       auth: { sessionToken },
       transports: ['websocket'],
     });
+    setSocketObj(socket);
     socket.on('connect', () => {
+      setSocketConnected(true);
       void loadRecovery(incident.id, sessionToken);
     });
+    socket.on('disconnect', () => setSocketConnected(false));
     socket.on('incident:roster', (msg) => {
       if (msg?.incidentId === incident.id && Array.isArray(msg.participants)) {
         setParticipants(msg.participants);
@@ -98,6 +104,8 @@ export function OperatorPage() {
       setIncident((prev) => (prev ? { ...prev, status: 'closed' } : prev));
     });
     return () => {
+      setSocketConnected(false);
+      setSocketObj(null);
       socket.disconnect();
     };
   }, [incident?.id, incident?.status, sessionToken]);
@@ -218,6 +226,14 @@ export function OperatorPage() {
             )}
 
             <h3 style={{ margin: '12px 0 6px', fontSize: 16 }}>Roster ({participants.length})</h3>
+            {incident.status === 'active' && (
+              <DronePanel
+                incidentId={incident.id}
+                sessionToken={sessionToken}
+                socket={socketObj}
+                socketConnected={socketConnected}
+              />
+            )}
             <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 14px' }}>
               {participants.map((p) => (
                 <li
