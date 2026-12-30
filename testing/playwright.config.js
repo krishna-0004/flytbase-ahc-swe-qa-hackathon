@@ -10,6 +10,8 @@ export default defineConfig({
   reporter: [['list'], ['json', { outputFile: 'results/last-run.json' }]],
   use: {
     baseURL: process.env.COCKPIT_URL ?? 'http://localhost:4010',
+    channel: process.env.PW_CHANNEL ?? 'chrome',
+    headless: process.env.PW_HEADLESS === 'true',
     screenshot: 'only-on-failure',
     trace: 'retain-on-failure',
     video: 'off',

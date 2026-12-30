@@ -1,11 +1,17 @@
 import { expect, test } from '@playwright/test';
-import { clearFaults, createIncidentViaUi, injectFault } from './helpers.js';
+import { clearFaults, createIncidentViaUi, ensureVideoStarted, injectFault } from './helpers.js';
 
 test.afterEach(async () => {
   await clearFaults().catch(() => undefined);
 });
 
 test('L2: frozen video stops saying Live within 8s and recovers after fault cleared', async ({ page }) => {
+  const whepStatuses = [];
+  page.on('response', (res) => {
+    if (res.url().includes('/whep')) whepStatuses.push(`${res.status()} ${res.url()}`);
+  });
+
+  await ensureVideoStarted('drone-1');
   await page.setViewportSize({ width: 1280, height: 800 });
   await createIncidentViaUi(page, `L2-Run-${Date.now()}`);
 
@@ -15,11 +21,18 @@ test('L2: frozen video stops saying Live within 8s and recovers after fault clea
   // Wait for video stream to reach Live before injecting freeze
   const initialLive = await videoState
     .getByText('Live', { exact: true })
-    .waitFor({ state: 'visible', timeout: 12_000 })
+    .waitFor({ state: 'visible', timeout: 15_000 })
     .then(() => true)
     .catch(() => false);
 
-  test.skip(!initialLive, 'Inconclusive: WebRTC video never reached Live in headless Chromium before freeze fault.');
+  if (!initialLive) {
+    const actualText = (await videoState.textContent()) ?? '';
+    test.info().annotations.push({
+      type: 'inconclusive',
+      description: `actual="${actualText}", whep=[${whepStatuses.join(', ')}]`,
+    });
+  }
+  test.skip(!initialLive, `Inconclusive: video never reached Live (whep=${whepStatuses.join(', ')}).`);
 
   await injectFault({ kind: 'video-freeze', deviceId: 'drone-1', seconds: 20 });
 

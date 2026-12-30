@@ -1,5 +1,15 @@
 const API_URL = process.env.API_URL ?? 'http://localhost:4000';
 
+export async function ensureVideoStarted(deviceId = 'drone-1') {
+  const res = await fetch(`${API_URL}/api/control/video`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'start', deviceId }),
+  });
+  if (!res.ok) throw new Error(`ensureVideoStarted failed: ${res.status}`);
+  return res.json();
+}
+
 export async function clearFaults() {
   const res = await fetch(`${API_URL}/api/control/fault`, { method: 'DELETE' });
   if (!res.ok) throw new Error(`clearFaults failed: ${res.status}`);
