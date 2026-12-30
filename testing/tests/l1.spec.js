@@ -38,7 +38,9 @@ test('L1: double-click Join creates one participant and phone viewport can Ackno
 
     await ackBtn.click();
     await expect(ackBtn).toBeHidden({ timeout: 10_000 });
-    await expect(ownerPage.getByText('acknowledged', { exact: true })).toBeVisible({ timeout: 10_000 });
+    await expect(
+      ownerPage.getByRole('listitem').filter({ hasText: 'Phone Responder' }).getByText('acknowledged', { exact: true }),
+    ).toBeVisible({ timeout: 10_000 });
   } finally {
     await ownerCtx.close();
     await phoneCtx.close();

@@ -18,6 +18,8 @@ test('L4: point report reaches other members exactly once (live and after reload
     await g1Page.getByRole('button', { name: 'Join incident' }).click();
     await expect(g1Page.getByText('Joined as')).toBeVisible({ timeout: 10_000 });
 
+    await g1Page.getByRole('button', { name: /^Report/i }).click();
+
     const label = `Blocked gate ${Date.now()}`;
     await g1Page.getByPlaceholder('Report label (e.g. Gate blocked)').fill(label);
     await g1Page.getByPlaceholder('Latitude').fill('18.5620');
@@ -28,8 +30,9 @@ test('L4: point report reaches other members exactly once (live and after reload
     await addReportBtn.click();
 
     await expect(g1Page.locator('li', { hasText: label })).toHaveCount(1, { timeout: 10_000 });
-    await expect(ownerPage.locator('li', { hasText: label })).toHaveCount(1, { timeout: 10_000 });
     await expect(ownerPage.getByRole('heading', { name: 'Point Reports (1)' })).toBeVisible({ timeout: 10_000 });
+    const ownerReportsList = ownerPage.getByRole('heading', { name: /^Point Reports/ }).locator('xpath=following-sibling::ul[1]');
+    await expect(ownerReportsList.getByRole('listitem').filter({ hasText: label })).toHaveCount(1, { timeout: 10_000 });
   } finally {
     await ownerCtx.close();
     await g1Ctx.close();

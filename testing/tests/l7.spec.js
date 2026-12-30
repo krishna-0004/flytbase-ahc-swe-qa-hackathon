@@ -25,7 +25,7 @@ test('L7: switching drones changes the actual video stream track', async ({ page
   expect(track1).toBeTruthy();
 
   // Switch to Drone 2
-  const selector = page.locator('select').first();
+  const selector = page.getByRole('combobox').filter({ has: page.getByRole('option', { name: 'Drone 2' }) });
   await selector.selectOption('drone-2');
 
   await expect(videoState.getByText('Live', { exact: true })).toBeVisible({ timeout: 15_000 });

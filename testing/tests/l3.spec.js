@@ -26,14 +26,20 @@ test('L3: offline guest gets missed instruction once on reconnect and closing en
     const instructionText = `Evacuate sector ${Date.now()}`;
     await ownerPage.getByPlaceholder('e.g. Clear north gate immediately').fill(instructionText);
     await ownerPage.getByRole('button', { name: 'Send to everyone' }).click();
-    await expect(ownerPage.getByText(instructionText)).toBeVisible({ timeout: 10_000 });
+    await expect(ownerPage.getByText(instructionText, { exact: true })).toBeVisible({ timeout: 10_000 });
 
-    // Reconnect guest -> must receive missed instruction ONCE
+    // Reconnect guest -> must receive missed instruction ONCE (pinned alert + single Messages entry)
     await guestCtx.setOffline(false);
-    await expect(guestPage.getByText(instructionText)).toHaveCount(1, { timeout: 15_000 });
+    await expect(
+      guestPage.getByRole('region', { name: 'Messages' }).getByText(instructionText, { exact: true }),
+    ).toHaveCount(1, { timeout: 15_000 });
+    await expect(
+      guestPage.getByRole('alert').getByText(instructionText, { exact: true }),
+    ).toBeVisible({ timeout: 15_000 });
 
-    // Owner closes incident -> guest access ends
+    // Owner closes incident (with confirmation) -> guest access ends
     await ownerPage.getByRole('button', { name: 'Close incident' }).click();
+    await ownerPage.getByRole('button', { name: 'Confirm' }).click();
     await expect(ownerPage.getByText('closed', { exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(guestPage.getByText('This incident has been closed. Your access has ended.')).toBeVisible({
       timeout: 10_000,

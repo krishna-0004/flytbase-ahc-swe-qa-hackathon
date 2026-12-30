@@ -26,7 +26,7 @@ test('L5: late joiner sees existing reports, instructions, and event timeline', 
     const instructionText = `Check sector ${Date.now()}`;
     await ownerPage.getByPlaceholder('e.g. Clear north gate immediately').fill(instructionText);
     await ownerPage.getByRole('button', { name: 'Send to everyone' }).click();
-    await expect(ownerPage.getByText(instructionText)).toBeVisible({ timeout: 10_000 });
+    await expect(ownerPage.getByText(instructionText, { exact: true })).toBeVisible({ timeout: 10_000 });
 
     // Late joiner arrives
     await latePage.goto(inviteUrl);
@@ -34,14 +34,22 @@ test('L5: late joiner sees existing reports, instructions, and event timeline', 
     await latePage.getByRole('button', { name: 'Join incident' }).click();
     await expect(latePage.getByText('Joined as')).toBeVisible({ timeout: 10_000 });
 
-    // Must see existing report, timeline entries, AND the outstanding instruction pinned with Acknowledge
-    await expect(latePage.locator('li', { hasText: reportLabel })).toHaveCount(1, { timeout: 10_000 });
-    await expect(latePage.getByText('map.report_added')).toBeVisible({ timeout: 10_000 });
-    await expect(latePage.getByText('communication.instruction_sent')).toBeVisible({ timeout: 10_000 });
-    await expect(latePage.getByText(instructionText)).toBeVisible({ timeout: 10_000 });
+    // Must see the outstanding instruction pinned with Acknowledge immediately on arrival
+    await expect(
+      latePage.getByRole('alert').getByText(instructionText, { exact: true }),
+    ).toBeVisible({ timeout: 10_000 });
     const ackBtn = latePage.getByRole('button', { name: 'Acknowledge' });
     await expect(ackBtn).toBeVisible({ timeout: 10_000 });
     await assertFingerReachable(ackBtn);
+
+    // Must see existing report in the Report tab
+    await latePage.getByRole('button', { name: /^Report/i }).click();
+    await expect(latePage.locator('li', { hasText: reportLabel })).toHaveCount(1, { timeout: 10_000 });
+
+    // Must see plain-English timeline entries in the Timeline tab
+    await latePage.getByRole('button', { name: /^Timeline/i }).click();
+    await expect(latePage.getByRole('listitem').filter({ hasText: reportLabel })).toHaveCount(1, { timeout: 10_000 });
+    await expect(latePage.getByRole('listitem').filter({ hasText: instructionText })).toHaveCount(1, { timeout: 10_000 });
   } finally {
     await ownerCtx.close();
     await lateCtx.close();

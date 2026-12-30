@@ -18,8 +18,9 @@ test('L8: guest cannot act after incident is closed', async ({ browser }) => {
     await guestPage.getByRole('button', { name: 'Join incident' }).click();
     await expect(guestPage.getByText('Joined as')).toBeVisible({ timeout: 10_000 });
 
-    // Owner closes incident
+    // Owner closes incident (with confirmation)
     await ownerPage.getByRole('button', { name: 'Close incident' }).click();
+    await ownerPage.getByRole('button', { name: 'Confirm' }).click();
     await expect(ownerPage.getByText('closed', { exact: true })).toBeVisible({ timeout: 10_000 });
 
     // Guest sees closed message and write controls are gone
