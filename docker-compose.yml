@@ -40,6 +40,7 @@ services:
       - "4000:4000"
     environment:
       PORT: "4000"
+      BUG: ${BUG:-}
       DATABASE_URL: ${DATABASE_URL:-postgresql://cockpit:cockpit@postgres:5432/cockpit}
       SIM_SHARED_SECRET: ${SIM_SHARED_SECRET:-sim-secret}
       SIM_URL: http://simulator:4100
@@ -99,6 +100,7 @@ services:
       - "4010:80"
     environment:
       API_URL: ${API_URL:-http://localhost:4000}
+      VITE_BUG: ${BUG:-}
       WHEP_URL: ${WHEP_URL:-http://localhost:8889}
       ORG_ID: ${ORG_ID:-flytbase}
       MAP_TILES: ${MAP_TILES:-google}

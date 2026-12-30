@@ -236,6 +236,10 @@ export function JoinPage() {
                   borderRadius: 10,
                   padding: 12,
                   marginBottom: 12,
+                  // Switchable defect (BUG=A): clips banner on phone widths so Acknowledge is unreachable.
+                  ...(import.meta.env.VITE_BUG === 'A' && window.innerWidth <= 500
+                    ? { maxHeight: 36, overflow: 'hidden' }
+                    : {}),
                 }}
               >
                 <div style={{ fontSize: 12, fontWeight: 700, color: '#fecaca' }}>EMERGENCY INSTRUCTION</div>

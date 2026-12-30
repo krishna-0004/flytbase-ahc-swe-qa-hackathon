@@ -19,10 +19,16 @@ export function register(deps) {
   deps.incidentRuntime.onPublish = (msg) => {
     const parsed = parseTopic(msg.topic);
     if (!parsed || !ALLOWED_ATTRIBUTES.has(parsed.attribute)) return;
+    let payload = msg.payload;
+    // Switchable defect (BUG=B): drone-1 reports drone-2's position while keeping its own label.
+    if (process.env.BUG === 'B' && parsed.deviceId === 'drone-1' && parsed.attribute === 'global_position') {
+      const other = deps.retained.get(topic(orgId, 'drone-2', 'global_position'));
+      if (other) payload = other;
+    }
     nsp.emit('incident:telemetry', {
       deviceId: parsed.deviceId,
       attribute: parsed.attribute,
-      payload: msg.payload,
+      payload,
       receivedAt: Date.now(),
     });
   };

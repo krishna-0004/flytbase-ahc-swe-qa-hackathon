@@ -30,12 +30,15 @@ export function register(deps) {
       repo.listRecentEvents(req.params.id, 30),
     ]);
 
+    // Switchable defect (BUG=C): omit outstanding instructions from guest recovery snapshot.
+    const hideInstructionsForGuest = process.env.BUG === 'C' && auth.participant.assignedRole === 'guest';
+
     return res.json({
       incident: auth.incident,
       participants,
       reports,
       locations,
-      instructions,
+      instructions: hideInstructionsForGuest ? [] : instructions,
       timeline,
     });
   });
