@@ -43,3 +43,40 @@ test('L1: double-click Join creates one participant and phone viewport can Ackno
     await phoneCtx.close();
   }
 });
+
+test('L1 regression: stale recovery snapshot does not overwrite live roster join', async ({ browser }) => {
+  const ownerCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const ownerPage = await ownerCtx.newPage();
+  const guestPage = await phoneCtx.newPage();
+
+  try {
+    // Delay the first recovery response so the live incident:roster event arrives first.
+    let delayed = false;
+    await ownerPage.route('**/api/incidents/*/recovery', async (route) => {
+      if (!delayed) {
+        delayed = true;
+        const response = await route.fetch();
+        await new Promise((r) => setTimeout(r, 800));
+        await route.fulfill({ response });
+      } else {
+        await route.continue();
+      }
+    });
+
+    const inviteUrl = await createIncidentViaUi(ownerPage, `L1-Race-${Date.now()}`);
+    await guestPage.goto(inviteUrl);
+    await guestPage.getByPlaceholder('Enter your name').fill('Phone Responder');
+    await guestPage.getByRole('button', { name: 'Join incident' }).click();
+
+    await expect(guestPage.getByText('Joined as')).toBeVisible({ timeout: 10_000 });
+    await expect(ownerPage.getByRole('heading', { name: 'Roster (2)' })).toBeVisible({ timeout: 10_000 });
+    // Wait past the delayed stale recovery response and verify Phone Responder is still present.
+    await ownerPage.waitForTimeout(1200);
+    await expect(ownerPage.getByRole('heading', { name: 'Roster (2)' })).toBeVisible();
+    await expect(ownerPage.getByText('Phone Responder')).toHaveCount(1);
+  } finally {
+    await ownerCtx.close();
+    await phoneCtx.close();
+  }
+});

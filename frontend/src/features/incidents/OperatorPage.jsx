@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { config } from '../../config';
 import { ReportForm, btnStyle, formatAge, inputStyle, upsertById } from './shared';
@@ -41,6 +41,7 @@ export function OperatorPage() {
   const [socketConnected, setSocketConnected] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const rosterVersionRef = useRef(0);
 
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 1000);
@@ -48,12 +49,16 @@ export function OperatorPage() {
   }, []);
 
   async function loadRecovery(incidentId, token) {
+    const rosterVersionBefore = rosterVersionRef.current;
     const res = await fetch(`${config.apiUrl}/api/incidents/${incidentId}/recovery`, {
       headers: { authorization: `Bearer ${token}` },
     });
     if (!res.ok) return;
     const data = await res.json();
-    setParticipants(data.participants ?? []);
+    // Ignore stale participant snapshots if a live incident:roster update arrived in flight.
+    if (rosterVersionRef.current === rosterVersionBefore) {
+      setParticipants(data.participants ?? []);
+    }
     setReports(data.reports ?? []);
     setInstructions(data.instructions ?? []);
     setTimeline(data.timeline ?? []);
@@ -73,6 +78,7 @@ export function OperatorPage() {
     socket.on('disconnect', () => setSocketConnected(false));
     socket.on('incident:roster', (msg) => {
       if (msg?.incidentId === incident.id && Array.isArray(msg.participants)) {
+        rosterVersionRef.current += 1;
         setParticipants(msg.participants);
       }
     });

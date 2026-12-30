@@ -29,3 +29,9 @@
 - Decision: `backend/src/modules/drones/index.js` forwards only `battery`, `global_position`, and `video` to authenticated `/incidents` sockets via `onPublish` hook in `socket/server.js`. Switching drones resets `video.srcObject = null`, calls `load()`, and stops prior WHEP session immediately.
 - Limitation: MediaMTX WHEP video streams (`:8889/{droneId}/whep`) are **unprotected** (no per-incident/session auth on media server); anyone who knows the URL can view them.
 - Verified: `npm test` 40/40 (incl. 3 freshness tests), `npm run build -w frontend`, and live Docker fault cycle (`video-freeze`, `socket-delay`, `sim-offline` → cleared back to `simulator: connected`, `faults: []`).
+
+## L1 Bug — Stale recovery response overwrote live roster join
+- Symptom: L1 run 1 briefly displayed `Roster (2)` then reverted to `Roster (1)` (`Operator` only) while the guest page showed `Joined as Phone Responder` and `Timeline (2)`.
+- Cause: **Product bug** in `frontend/src/features/incidents/OperatorPage.jsx` — `loadRecovery()` (`GET /api/incidents/:id/recovery`) fired on socket `connect` and blindly called `setParticipants(data.participants ?? [])`, overwriting a newer live `incident:roster` event that arrived while the HTTP request was still in flight.
+- Fix: Added `rosterVersionRef` incremented on every live `incident:roster` event; `loadRecovery()` skips `setParticipants` if `rosterVersionRef.current` changed during the fetch. Added regression test in `testing/tests/l1.spec.js` delaying the initial recovery response by 800ms.
+- Verified: L1 + regression passed **40/40** (20/20 each); full Playwright suite ×3 passed **12/12** in headed Chrome.
